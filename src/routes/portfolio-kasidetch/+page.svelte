@@ -21,8 +21,8 @@
 		nickname: { th: 'ต้า', en: 'Tar' },
 		role: 'Full Stack Developer',
 		tagline: {
-			th: 'นักพัฒนาจาก Primrose Tech โดยพัฒนาเว็บไซต์ด้วย Svelte แอปมือถือด้วย Flutter และ API ด้วย Go + PostgreSQL รวมถึงแก้ bug ต่าง ๆ ที่เกิดในระบบ',
-			en: 'Developer at Primrose Tech. I build web with Svelte, mobile apps with Flutter and APIs with Go + PostgreSQL, and fix bugs in the system.'
+			th: 'นักพัฒนาจาก Primrose Tech โดยพัฒนาเว็บไซต์ด้วย Svelte และ React แอปมือถือด้วย Flutter และ API ด้วย Go + PostgreSQL รวมถึงแก้ bug ต่าง ๆ ที่เกิดในระบบ',
+			en: 'Developer at Primrose Tech. I build web with Svelte and React, mobile apps with Flutter and APIs with Go + PostgreSQL, and fix bugs in the system.'
 		},
 		facts: [
 			{
@@ -63,10 +63,10 @@
 	const skills: { icon: string; title: Text; body: Text }[] = [
 		{
 			icon: '🖥️',
-			title: { th: 'Web · Svelte / SvelteKit', en: 'Web · Svelte / SvelteKit' },
+			title: { th: 'Web · Svelte / SvelteKit / React', en: 'Web · Svelte / SvelteKit / React' },
 			body: {
-				th: 'หน้าเว็บ store และ service ด้วย Svelte 5 และ Tailwind',
-				en: 'Pages, stores and services with Svelte 5 and Tailwind.'
+				th: 'หน้าเว็บ store และ service ด้วย Svelte 5 และ Tailwind และใช้ React ได้เช่นกัน',
+				en: 'Pages, stores and services with Svelte 5 and Tailwind. Also React.'
 			}
 		},
 		{
@@ -239,7 +239,7 @@
 				{
 					th: 'เครื่องมือบันทึกข้อมูล: timeline ประวัติศาสตร์ชุมชน',
 					en: 'Data-recording tools: community history timeline'
-				},
+				}
 				// { th: 'แจ้งข่าวสารและอัปเดตโครงการ', en: 'Announcements and project updates' }
 				// { th: 'แชทและการแจ้งเตือน', en: 'Chat and notifications' },
 				// {
