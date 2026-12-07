@@ -1,3 +1,5 @@
+import { authFetch } from '$lib/data/stores/authUser';
+
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_BYTES = 5 * 1024 * 1024; // matches the server limit in $lib/server/upload.ts
 
@@ -45,7 +47,8 @@ export async function uploadReferenceImage(file: File): Promise<PreparedImage> {
 
 	const body = new FormData();
 	body.append('file', file);
-	const res = await fetch('/api/upload-image', { method: 'POST', body });
+	body.append('purpose', 'reference');
+	const res = await authFetch('/api/upload-image', { method: 'POST', body });
 	const data: { status: string; url?: string; error?: string } = await res.json();
 	if (data.status !== 'success' || !data.url) throw new Error(data.error ?? 'อัปโหลดรูปไม่สำเร็จ');
 	return { url: data.url, aspect, name: displayName(file) };

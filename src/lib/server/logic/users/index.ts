@@ -1,6 +1,7 @@
 import { db } from '$lib/server/db';
 import { users } from '$lib/server/db/UserModel';
 import { deleteImage, keyFromPublicUrl } from '$lib/server/upload';
+import { ensureMediaForUrl, markFileDeleted } from '$lib/server/logic/media';
 import {
 	NAME_MAX_LENGTH,
 	USERNAME_MAX_LENGTH,
@@ -97,6 +98,7 @@ async function deleteAvatarFile(url: string | null) {
 	if (!key?.startsWith('avatars/')) return;
 	try {
 		await deleteImage(key);
+		await markFileDeleted(db, key);
 	} catch (e) {
 		console.warn('[users] failed to delete old avatar', key, e);
 	}
@@ -113,11 +115,20 @@ export async function updateAvatar(
 	const current = await getPublicOne(userId);
 	if (!current) return null;
 
-	const [updated] = await db
-		.update(users)
-		.set(data.avatarUrl ? { avatarUrl: data.avatarUrl, avatarCrop: data.avatarCrop } : { avatarCrop: data.avatarCrop })
-		.where(eq(users.id, userId))
-		.returning(publicUserFields);
+	const [updated] = await db.transaction(async (tx) => {
+		const avatarMediaId = data.avatarUrl
+			? await ensureMediaForUrl(tx, data.avatarUrl, { ownerId: userId }, 'avatar')
+			: undefined;
+		return tx
+			.update(users)
+			.set(
+				data.avatarUrl
+					? { avatarUrl: data.avatarUrl, avatarMediaId, avatarCrop: data.avatarCrop }
+					: { avatarCrop: data.avatarCrop }
+			)
+			.where(eq(users.id, userId))
+			.returning(publicUserFields);
+	});
 
 	if (data.avatarUrl && current.avatarUrl !== data.avatarUrl) {
 		await deleteAvatarFile(current.avatarUrl);
@@ -131,7 +142,7 @@ export async function removeAvatar(userId: number) {
 
 	const [updated] = await db
 		.update(users)
-		.set({ avatarUrl: null, avatarCrop: null })
+		.set({ avatarUrl: null, avatarMediaId: null, avatarCrop: null })
 		.where(eq(users.id, userId))
 		.returning(publicUserFields);
 

@@ -1,6 +1,7 @@
 import { db } from '$lib/server/db';
-import { images } from '$lib/server/db/ImagesModel';
-import { imageHints } from '$lib/server/db/ImageHintsModel';
+import { revealImages as images, revealImageHints as imageHints } from '$lib/server/db/RevealImagesModel';
+import { games } from '$lib/server/db/GamesModel';
+import { ensureMediaForUrl, type MediaOwner } from '$lib/server/logic/media';
 import { eq, isNull, ilike, and, inArray, sql, asc } from 'drizzle-orm';
 
 // ---------------------------------------------------------------------------
@@ -50,9 +51,23 @@ export async function getGameIdsForImages(ids: number[]): Promise<number[]> {
 	return [...new Set(rows.map((r) => r.gameId))];
 }
 
+/** The game's owner, who also owns the media of its pictures. */
+async function gameOwner(exec: Pick<typeof db, 'select'>, gameId: number): Promise<MediaOwner> {
+	const [g] = await exec
+		.select({ ownerId: games.creatorId, ownerToken: games.creatorToken })
+		.from(games)
+		.where(eq(games.id, gameId));
+	return g ?? { ownerId: null, ownerToken: null };
+}
+
 export async function createOne(data: CreateImageData) {
-	const [created] = await db.insert(images).values(data).returning();
-	return { ...created, hints: [] };
+	return db.transaction(async (tx) => {
+		const mediaId = await ensureMediaForUrl(tx, data.imageUrl, await gameOwner(tx, data.gameId), 'reveal', {
+			posterUrl: data.thumbnailUrl
+		});
+		const [created] = await tx.insert(images).values({ ...data, mediaId }).returning();
+		return { ...created, hints: [] };
+	});
 }
 
 export async function getOne(id: number) {
@@ -70,11 +85,22 @@ export async function getOne(id: number) {
 }
 
 export async function updateOne(id: number, data: UpdateImageData) {
-	const [updated] = await db
-		.update(images)
-		.set(data)
-		.where(and(eq(images.id, id), isNull(images.deletedAt)))
-		.returning();
+	const updated = await db.transaction(async (tx) => {
+		const patch: UpdateImageData & { mediaId?: string | null } = { ...data };
+		if (data.imageUrl) {
+			const gameId = await getGameId(id);
+			if (gameId === null) return null;
+			patch.mediaId = await ensureMediaForUrl(tx, data.imageUrl, await gameOwner(tx, gameId), 'reveal', {
+				posterUrl: data.thumbnailUrl
+			});
+		}
+		const [row] = await tx
+			.update(images)
+			.set(patch)
+			.where(and(eq(images.id, id), isNull(images.deletedAt)))
+			.returning();
+		return row ?? null;
+	});
 	if (!updated) return null;
 	const hints = await db
 		.select()

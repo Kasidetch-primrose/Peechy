@@ -24,7 +24,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { fade, scale } from 'svelte/transition';
+	import { onMount } from 'svelte';
+	import { fade, fly, scale } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
 	import { authUserStore } from '$lib/data/stores/authUser';
 	import {
 		gameCreateStore,
@@ -45,8 +47,109 @@
 		updateHint,
 		removeHint,
 		moveHintUp,
-		moveHintDown
+		moveHintDown,
+		addSlotsFromLibrary,
+		setSlotFromLibrary,
+		setThumbnailFromLibrary
 	} from '$lib/data/stores/game-create';
+	import MediaPicker from '$lib/components/MediaPicker.svelte';
+	import type { IMediaItem } from '$lib/data/interface/media';
+
+	// ── Media library picker (logged-in users only) ───────────────────────────
+	type PickerTarget = { kind: 'cover' } | { kind: 'rounds' } | { kind: 'slot'; slotId: string };
+	let pickerTarget = $state<PickerTarget | null>(null);
+
+	const gameImageUrls = $derived($gameCreateStore.slots.map((s) => s.uploadedUrl).filter(Boolean));
+
+	function onPicked(items: IMediaItem[]) {
+		const target = pickerTarget;
+		pickerTarget = null;
+		if (!target || items.length === 0) return;
+		if (target.kind === 'cover') setThumbnailFromLibrary(items[0].url);
+		else if (target.kind === 'slot') setSlotFromLibrary(target.slotId, items[0].url);
+		else addSlotsFromLibrary(items.map((i) => i.url));
+	}
+
+	// Wide screens (lg+): the library stays docked beside the form, like Canva's side panel.
+	// Clicking a picture there adds it as a round; the cover / "คลัง" buttons set pickerTarget
+	// so the next click goes to the cover or that round instead. Narrower screens open it
+	// over the page (bottom sheet on phones) only when one of those buttons is pressed.
+	const WIDE_QUERY = '(min-width: 1024px)';
+	let isWide = $state(false);
+	let libraryOpen = $state(true);
+	/** Where the docked panel starts: just under the navbar while it is in view, else the top. */
+	let dockTop = $state(56);
+	/** Page width without the scrollbar. */
+	let pageW = $state(1280);
+
+	// The form keeps the same place whether the panel is open or not: the panel fills the empty
+	// space left of the centred form. Where that space is too narrow for a usable panel, the
+	// form sits right of the narrowest panel instead — open or closed, so it still never moves.
+	const FORM_W = 900; // the form's w-225
+	const DOCK_GAP = 24;
+	const PANEL_MIN = 300;
+	const PANEL_MAX = 600;
+	const dockLayout = $derived.by(() => {
+		const formW = Math.min(FORM_W, pageW - 32);
+		const leftSpace = (pageW - formW) / 2;
+		const panelW = Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, leftSpace - DOCK_GAP)));
+		const formLeft = panelW + DOCK_GAP;
+		// px-4 already gives the form 16px on the left
+		return { panelW, formMarginLeft: formLeft > leftSpace ? formLeft - 16 : null };
+	});
+	const showDock = $derived(!!$authUserStore.user && isWide);
+
+	onMount(() => {
+		const mq = window.matchMedia(WIDE_QUERY);
+		const onMq = () => (isWide = mq.matches);
+		onMq();
+		mq.addEventListener('change', onMq);
+		// The panel is position: fixed (the site wrapper's overflow-hidden breaks sticky), so it
+		// follows the navbar's bottom edge itself as the page scrolls.
+		const nav = document.querySelector('header');
+		const place = () => {
+			dockTop = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0;
+			pageW = document.documentElement.clientWidth;
+		};
+		place();
+		window.addEventListener('scroll', place, { passive: true });
+		window.addEventListener('resize', place);
+		const ro = nav ? new ResizeObserver(place) : null;
+		if (nav && ro) ro.observe(nav);
+		return () => {
+			mq.removeEventListener('change', onMq);
+			window.removeEventListener('scroll', place);
+			window.removeEventListener('resize', place);
+			ro?.disconnect();
+		};
+	});
+
+	function openLibrary(target: PickerTarget) {
+		if (showDock) {
+			libraryOpen = true;
+			pickerTarget = target.kind === 'rounds' ? null : target;
+		} else {
+			pickerTarget = target;
+		}
+	}
+
+	function onDockPick(item: IMediaItem) {
+		const target = pickerTarget;
+		if (target?.kind === 'cover') {
+			setThumbnailFromLibrary(item.url);
+			pickerTarget = null;
+		} else if (target?.kind === 'slot') {
+			setSlotFromLibrary(target.slotId, item.url);
+			pickerTarget = null;
+		} else {
+			addSlotsFromLibrary([item.url]);
+		}
+	}
+
+	/** Changes when a picture finishes uploading on the page, so the docked library shows it. */
+	const libraryRefreshKey = $derived(
+		$gameCreateStore.slots.filter((s) => s.uploadedKey).length + ($gameCreateStore.thumbnailKey ? 1 : 0)
+	);
 
 	// ── Thumbnail drag-to-reposition ──────────────────────────────────────────
 	let editorEl = $state<HTMLDivElement>(null!);
@@ -115,36 +218,55 @@
 		</div>
 	</div>
 {:else}
-	<div class="min-h-screen bg-transparent py-8 pb-16">
-		<div class="mx-auto px-4">
-			<!-- ! Page header -->
-			<div class="mb-6 flex items-center gap-3">
+	<div class="min-h-screen bg-transparent">
+		{#if showDock}
+			{#if libraryOpen}
+				<aside
+					class="fixed left-0 z-30 border-r border-primary-100/80 shadow-[4px_0_24px_rgba(232,124,90,0.08)]
+						{pickerTarget ? 'ring-2 ring-primary-300 ring-inset' : ''}"
+					style:top="{dockTop}px"
+					style:height="calc(100dvh - {dockTop}px)"
+					style:width="{dockLayout.panelW}px"
+					transition:fly={{ x: -dockLayout.panelW, duration: 220, easing: cubicOut, opacity: 1 }}
+				>
+					<MediaPicker
+						docked
+						target={pickerTarget?.kind ?? 'rounds'}
+						uploadPurpose={pickerTarget?.kind === 'cover' ? 'game-thumbnail' : 'reveal'}
+						usedUrls={pickerTarget?.kind === 'cover' ? [$gameCreateStore.thumbnailUrl].filter(Boolean) : gameImageUrls}
+						refreshKey={libraryRefreshKey}
+						onPick={onDockPick}
+						onCancelTarget={() => (pickerTarget = null)}
+						onCollapse={() => {
+							libraryOpen = false;
+							pickerTarget = null;
+						}}
+					/>
+				</aside>
+			{:else}
 				<button
 					type="button"
-					onclick={() => history.back()}
-					class="flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-primary-100/60"
-					aria-label="ย้อนกลับ"
+					onclick={() => (libraryOpen = true)}
+					class="fixed left-0 z-30 flex items-center gap-1.5 rounded-r-2xl border border-l-0 border-primary-200 bg-white/90 py-2.5 pr-3 pl-2.5 text-sm font-medium text-primary-600 shadow-md backdrop-blur transition-colors hover:bg-primary-50"
+					style:top="calc({dockTop}px + 1.5rem)"
+					in:fade={{ delay: 120, duration: 150 }}
+					aria-label="แสดงคลังรูป"
 				>
-					<svg
-						xmlns="http://www.w3.org/2000/svg"
-						width="20"
-						height="20"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-					>
-						<path d="m15 18-6-6 6-6" />
+					<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<rect width="18" height="18" x="3" y="3" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
 					</svg>
+					คลังรูป
 				</button>
-				<h1 class="text-2xl font-bold text-gray-900">
-					{isEditMode ? 'แก้ไขเกม' : 'สร้างเกมใหม่'}
-				</h1>
-			</div>
+			{/if}
+		{/if}
 
-			<form onsubmit={(e) => handleSubmit(e, editId)} class="mx-auto flex w-225 max-w-full flex-col gap-5">
+		<div class="px-4 py-8 pb-16">
+			<form
+				onsubmit={(e) => handleSubmit(e, editId)}
+				class="mx-auto flex w-225 max-w-full flex-col gap-5"
+				style:margin-left={showDock && dockLayout.formMarginLeft !== null ? `${dockLayout.formMarginLeft}px` : null}
+				style:max-width={showDock && dockLayout.formMarginLeft !== null ? `calc(100% - ${dockLayout.formMarginLeft}px)` : null}
+			>
 				<!-- ! ── Game metadata card ─────────────────────────────────── -->
 				<section
 					class="rounded-2xl border border-primary-100/60 bg-white/80 p-6 shadow-md backdrop-blur-sm"
@@ -349,6 +471,15 @@
 											class="sr-only"
 										/>
 									</label>
+									{#if isLoggedIn}
+										<button
+											type="button"
+											onclick={() => openLibrary({ kind: 'cover' })}
+											class="hover:text-primary-700 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:border-primary-300 hover:bg-primary-50"
+										>
+											เลือกจากคลัง
+										</button>
+									{/if}
 									<button
 										type="button"
 										onclick={removeThumbnail}
@@ -394,6 +525,15 @@
 										class="sr-only"
 									/>
 								</label>
+								{#if isLoggedIn}
+									<button
+										type="button"
+										onclick={() => openLibrary({ kind: 'cover' })}
+										class="self-start text-sm font-medium text-primary-500 transition-colors hover:text-primary-600 hover:underline"
+									>
+										หรือเลือกจากคลังรูปของคุณ
+									</button>
+								{/if}
 							{/if}
 						</div>
 
@@ -482,6 +622,19 @@
 								>({$gameCreateStore.slots.length} รูป)</span
 							>
 						</h2>
+						<div class="flex items-center gap-2">
+						{#if isLoggedIn && !(showDock && libraryOpen)}
+							<button
+								type="button"
+								onclick={() => openLibrary({ kind: 'rounds' })}
+								class="flex items-center gap-1.5 rounded-lg border border-primary-200 bg-white px-3 py-1.5 text-sm font-medium text-primary-600 transition-colors hover:bg-primary-50"
+							>
+								<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<rect width="18" height="18" x="3" y="3" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+								</svg>
+								เลือกจากคลัง
+							</button>
+						{/if}
 						<button
 							type="button"
 							onclick={() => fileInputEl.click()}
@@ -502,6 +655,7 @@
 							</svg>
 							เพิ่มรูป
 						</button>
+						</div>
 					</div>
 
 					{#if $gameCreateStore.slots.length === 0}
@@ -530,7 +684,9 @@
 								<p class="text-sm font-medium {isDragging ? 'text-primary-500' : 'text-gray-500'}">
 									{isDragging ? 'วางรูปที่นี่' : 'ลากและวางรูปภาพที่นี่'}
 								</p>
-								<p class="text-xs text-gray-400">หรือกดปุ่ม "เพิ่มรูป" · PNG · JPG · WEBP ≤ 5 MB</p>
+								<p class="text-xs text-gray-400">
+									หรือกดปุ่ม "เพิ่มรูป"{isLoggedIn ? ' / "เลือกจากคลัง"' : ''} · PNG · JPG · WEBP ≤ 5 MB
+								</p>
 							</div>
 						</div>
 					{/if}
@@ -704,20 +860,33 @@
 												</div>
 											{/if}
 
-											<label
-												class="absolute bottom-2 left-2 cursor-pointer rounded-md bg-white/90 px-2 py-0.5 text-xs font-medium text-gray-700 shadow transition-opacity hover:bg-white {slot.status ===
+											<div
+												class="absolute bottom-2 left-2 flex gap-1 transition-opacity {slot.status ===
 												'uploading'
 													? 'pointer-events-none opacity-0'
 													: ''}"
 											>
-												เปลี่ยนรูป
-												<input
-													type="file"
-													accept="image/png,image/jpeg,image/webp"
-													onchange={(e) => handleFilePick(slot._id, e)}
-													class="sr-only"
-												/>
-											</label>
+												<label
+													class="cursor-pointer rounded-md bg-white/90 px-2 py-0.5 text-xs font-medium text-gray-700 shadow hover:bg-white"
+												>
+													เปลี่ยนรูป
+													<input
+														type="file"
+														accept="image/png,image/jpeg,image/webp"
+														onchange={(e) => handleFilePick(slot._id, e)}
+														class="sr-only"
+													/>
+												</label>
+												{#if isLoggedIn}
+													<button
+														type="button"
+														onclick={() => openLibrary({ kind: 'slot', slotId: slot._id })}
+														class="rounded-md bg-white/90 px-2 py-0.5 text-xs font-medium text-gray-700 shadow hover:bg-white"
+													>
+														คลัง
+													</button>
+												{/if}
+											</div>
 										</div>
 									{:else}
 										<label
@@ -750,6 +919,15 @@
 												class="sr-only"
 											/>
 										</label>
+										{#if isLoggedIn}
+											<button
+												type="button"
+												onclick={() => openLibrary({ kind: 'slot', slotId: slot._id })}
+												class="mt-1.5 w-full text-center text-xs font-medium text-primary-500 hover:text-primary-600 hover:underline"
+											>
+												หรือเลือกจากคลัง
+											</button>
+										{/if}
 									{/if}
 								</div>
 
@@ -1093,4 +1271,19 @@
 			</div>
 		</div>
 	{/if}
+{/if}
+
+{#if pickerTarget && !showDock}
+	<MediaPicker
+		title={pickerTarget.kind === 'cover'
+			? 'เลือกภาพปกจากคลัง'
+			: pickerTarget.kind === 'slot'
+				? 'เปลี่ยนรูปจากคลัง'
+				: 'เพิ่มรูปจากคลัง'}
+		multiple={pickerTarget.kind === 'rounds'}
+		uploadPurpose={pickerTarget.kind === 'cover' ? 'game-thumbnail' : 'reveal'}
+		usedUrls={pickerTarget.kind === 'cover' ? [$gameCreateStore.thumbnailUrl].filter(Boolean) : gameImageUrls}
+		onConfirm={onPicked}
+		onCancel={() => (pickerTarget = null)}
+	/>
 {/if}

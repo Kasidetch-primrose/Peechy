@@ -1,7 +1,8 @@
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import { r2 } from './r2';
+import { imageDimensions } from './image-dimensions';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -24,7 +25,15 @@ function extensionFromMime(mime: AllowedMime): string {
 export async function uploadImage(
 	file: File,
 	folder = 'game-images'
-): Promise<{ key: string; url: string }> {
+): Promise<{
+	key: string;
+	url: string;
+	mime: AllowedMime;
+	sizeBytes: number;
+	sha256: string;
+	width: number | null;
+	height: number | null;
+}> {
 	if (!isAllowedType(file.type)) {
 		throw new Error(`Invalid file type: ${file.type}. Allowed: png, jpeg, webp`);
 	}
@@ -50,7 +59,17 @@ export async function uploadImage(
 	);
 
 	const url = `${env.R2_PUBLIC_URL}/${key}`;
-	return { key, url };
+	const sha256 = createHash('sha256').update(buffer).digest('hex');
+	const size = imageDimensions(buffer);
+	return {
+		key,
+		url,
+		mime: file.type,
+		sizeBytes: buffer.length,
+		sha256,
+		width: size?.width ?? null,
+		height: size?.height ?? null
+	};
 }
 
 export async function deleteImage(key: string): Promise<void> {

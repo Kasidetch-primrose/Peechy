@@ -7,9 +7,13 @@ import {
 	timestamp,
 	primaryKey,
 	uniqueIndex,
-	jsonb
+	jsonb,
+	uuid,
+	foreignKey,
+	type PgTableExtraConfigValue
 } from 'drizzle-orm/pg-core';
 import { baseColumns } from './base';
+import { media } from './MediaModel';
 
 export const users = pgTable('users', {
 	...baseColumns,
@@ -21,8 +25,15 @@ export const users = pgTable('users', {
 	isAdmin: boolean('is_admin').default(false).notNull(),
 	// Full (downscaled) uploaded picture; the circle shown everywhere is cut from it by avatarCrop.
 	avatarUrl: text('avatar_url'),
-	avatarCrop: jsonb('avatar_crop').$type<{ x: number; y: number; zoom: number; aspect: number }>()
-});
+	avatarCrop: jsonb('avatar_crop').$type<{ x: number; y: number; zoom: number; aspect: number }>(),
+	avatarMediaId: uuid('avatar_media_id')
+}, (t): PgTableExtraConfigValue[] => [
+	foreignKey({
+		columns: [t.avatarMediaId],
+		foreignColumns: [media.id],
+		name: 'users_avatar_media_id_fkey'
+	})
+]);
 
 export const userGameLikes = pgTable(
 	'user_game_likes',

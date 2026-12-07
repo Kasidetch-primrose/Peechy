@@ -5,6 +5,7 @@ import { env } from '$env/dynamic/private';
 import { db } from '$lib/server/db';
 import { artworks, artworkCollaborators } from '$lib/server/db/ArtworksModel';
 import { users } from '$lib/server/db/UserModel';
+import { ensureMediaForUrl } from '$lib/server/logic/media';
 import { extractAuth } from '$lib/server/request-auth';
 import { putObject } from '$lib/server/upload';
 import type { RequestHandler } from './$types';
@@ -163,11 +164,15 @@ export const POST: RequestHandler = async ({ request }) => {
 			: new Set<number>();
 
 		await db.transaction(async (tx) => {
+			const mediaId = await ensureMediaForUrl(tx, imageUrl, { ownerId: creatorId }, 'artwork', {
+				posterUrl: thumbnailUrl
+			});
 			await tx.insert(artworks).values({
 				id,
 				title: snapshot.meta.title,
 				description: snapshot.meta.description || null,
 				imageUrl,
+				mediaId,
 				thumbnailUrl,
 				sourceUrl,
 				canvasRatio: snapshot.ratio,

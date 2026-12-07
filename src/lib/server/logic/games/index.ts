@@ -1,6 +1,8 @@
 import { db } from '$lib/server/db';
 import { games } from '$lib/server/db/GamesModel';
+import { revealGames } from '$lib/server/db/RevealGamesModel';
 import { userGameLikes, users } from '$lib/server/db/UserModel';
+import { ensureMediaForUrl } from '$lib/server/logic/media';
 import { eq, isNull, ilike, and, inArray, sql, desc, lt } from 'drizzle-orm';
 
 // ---------------------------------------------------------------------------
@@ -38,19 +40,38 @@ export type PaginateGamesPayload = {
 // Logic functions (mirrors Go logic/project/main.go)
 // ---------------------------------------------------------------------------
 
+// Every game is a reveal game for now. A game is created as the core `games` row plus its
+// type's extension row (reveal_games), in one transaction.
 export async function createOne(data: CreateGameData) {
-	const [created] = await db.insert(games).values(data).returning();
-	return created;
+	return db.transaction(async (tx) => {
+		const thumbnailMediaId = await ensureMediaForUrl(
+			tx,
+			data.thumbnailUrl,
+			{ ownerId: data.creatorId, ownerToken: data.creatorToken },
+			'game-thumbnail'
+		);
+		// difficulty is still written to games too (legacy column, dropped in the contract phase)
+		const [created] = await tx
+			.insert(games)
+			.values({ ...data, type: 'reveal', thumbnailMediaId })
+			.returning();
+		await tx
+			.insert(revealGames)
+			.values({ gameId: created.id, difficulty: data.difficulty ?? null })
+			.onConflictDoUpdate({ target: revealGames.gameId, set: { difficulty: data.difficulty ?? null } });
+		return created;
+	});
 }
 
 const publicGameFields = {
 	id: games.id,
+	type: games.type,
 	createdAt: games.createdAt,
 	deletedAt: games.deletedAt,
 	name: games.name,
 	description: games.description,
 	creatorId: games.creatorId,
-	difficulty: games.difficulty,
+	difficulty: revealGames.difficulty,
 	isPublic: games.isPublic,
 	likes: games.likes,
 	playCount: games.playCount,
@@ -69,18 +90,46 @@ export async function getOne(id: number) {
 			creatorAvatarCrop: users.avatarCrop
 		})
 		.from(games)
+		.leftJoin(revealGames, eq(revealGames.gameId, games.id))
 		.leftJoin(users, eq(users.id, games.creatorId))
 		.where(and(eq(games.id, id), isNull(games.deletedAt)));
 	return item ?? null;
 }
 
 export async function updateOne(id: number, data: UpdateGameData) {
-	const [updated] = await db
-		.update(games)
-		.set(data)
-		.where(and(eq(games.id, id), isNull(games.deletedAt)))
-		.returning(publicGameFields);
-	return updated ?? null;
+	return db.transaction(async (tx) => {
+		const [current] = await tx
+			.select({ creatorId: games.creatorId, creatorToken: games.creatorToken })
+			.from(games)
+			.where(and(eq(games.id, id), isNull(games.deletedAt)));
+		if (!current) return null;
+
+		const patch: UpdateGameData & { thumbnailMediaId?: string | null } = { ...data };
+		if (data.thumbnailUrl !== undefined) {
+			patch.thumbnailMediaId = await ensureMediaForUrl(
+				tx,
+				data.thumbnailUrl,
+				{ ownerId: current.creatorId, ownerToken: current.creatorToken },
+				'game-thumbnail'
+			);
+		}
+		if (Object.keys(patch).length > 0) {
+			await tx.update(games).set(patch).where(eq(games.id, id));
+		}
+		if (data.difficulty !== undefined) {
+			await tx
+				.insert(revealGames)
+				.values({ gameId: id, difficulty: data.difficulty ?? null })
+				.onConflictDoUpdate({ target: revealGames.gameId, set: { difficulty: data.difficulty ?? null } });
+		}
+
+		const [updated] = await tx
+			.select(publicGameFields)
+			.from(games)
+			.leftJoin(revealGames, eq(revealGames.gameId, games.id))
+			.where(eq(games.id, id));
+		return updated ?? null;
+	});
 }
 
 /**
@@ -192,7 +241,7 @@ export async function paginate(payload: PaginateGamesPayload) {
 	const where = and(
 		isNull(games.deletedAt),
 		payload.search ? ilike(games.name, `%${payload.search}%`) : undefined,
-		payload.difficulty ? eq(games.difficulty, payload.difficulty) : undefined,
+		payload.difficulty ? eq(revealGames.difficulty, payload.difficulty) : undefined,
 		payload.creatorId ? eq(games.creatorId, payload.creatorId) : undefined,
 		payload.isPublic !== undefined ? eq(games.isPublic, payload.isPublic) : undefined,
 		likedGameIds ? inArray(games.id, likedGameIds.length > 0 ? likedGameIds : [-1]) : undefined
@@ -201,6 +250,7 @@ export async function paginate(payload: PaginateGamesPayload) {
 	const [{ total }] = await db
 		.select({ total: sql<number>`count(*)::int` })
 		.from(games)
+		.leftJoin(revealGames, eq(revealGames.gameId, games.id))
 		.where(where);
 
 	const items = await db
@@ -212,6 +262,7 @@ export async function paginate(payload: PaginateGamesPayload) {
 			creatorAvatarCrop: users.avatarCrop
 		})
 		.from(games)
+		.leftJoin(revealGames, eq(revealGames.gameId, games.id))
 		.leftJoin(users, eq(users.id, games.creatorId))
 		.where(where)
 		.orderBy(desc(games.createdAt))
@@ -244,8 +295,9 @@ export async function paginate(payload: PaginateGamesPayload) {
 
 export async function listAll() {
 	return db
-		.select({ id: games.id, name: games.name, difficulty: games.difficulty })
+		.select({ id: games.id, name: games.name, difficulty: revealGames.difficulty })
 		.from(games)
+		.leftJoin(revealGames, eq(revealGames.gameId, games.id))
 		.where(isNull(games.deletedAt))
 		.orderBy(games.name);
 }
