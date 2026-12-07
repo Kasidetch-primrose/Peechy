@@ -1,6 +1,6 @@
 import { goto } from '$app/navigation';
 import { get, writable } from 'svelte/store';
-import { authUserStore } from '$lib/data/stores/authUser';
+import { authFetch, authUserStore } from '$lib/data/stores/authUser';
 import GameService from '$lib/data/services/game';
 import ImageService from '$lib/data/services/image';
 
@@ -187,7 +187,8 @@ export async function handleDropFiles(files: FileList | File[]) {
 			try {
 				const fd = new FormData();
 				fd.append('file', file);
-				const res = await fetch('/api/upload-image', { method: 'POST', body: fd });
+				fd.append('purpose', 'reveal');
+				const res = await authFetch('/api/upload-image', { method: 'POST', body: fd });
 				const data: { status: string; key?: string; url?: string; error?: string } =
 					await res.json();
 				if (data.status !== 'success') throw new Error(data.error ?? 'อัพโหลดล้มเหลว');
@@ -241,7 +242,8 @@ export async function handleFilePick(slotId: string, e: Event) {
 	try {
 		const fd = new FormData();
 		fd.append('file', file);
-		const res = await fetch('/api/upload-image', { method: 'POST', body: fd });
+		fd.append('purpose', 'reveal');
+		const res = await authFetch('/api/upload-image', { method: 'POST', body: fd });
 		const data: { status: string; key?: string; url?: string; error?: string } = await res.json();
 		if (data.status !== 'success') throw new Error(data.error ?? 'อัพโหลดล้มเหลว');
 		gameCreateStore.update((s) => ({
@@ -288,7 +290,8 @@ export async function handleThumbnailPick(e: Event) {
 	try {
 		const fd = new FormData();
 		fd.append('file', file);
-		const res = await fetch('/api/upload-image', { method: 'POST', body: fd });
+		fd.append('purpose', 'game-thumbnail');
+		const res = await authFetch('/api/upload-image', { method: 'POST', body: fd });
 		const data: { status: string; key?: string; url?: string; error?: string } = await res.json();
 		if (data.status !== 'success') throw new Error(data.error ?? 'อัพโหลดล้มเหลว');
 		gameCreateStore.update((s) => ({
@@ -304,6 +307,54 @@ export async function handleThumbnailPick(e: Event) {
 			thumbnailError: (err as Error).message
 		}));
 	}
+}
+
+// ── Pictures picked from the media library (already uploaded: no upload, ready at once) ──
+function slotFromUrl(url: string): ImageSlot {
+	return {
+		_id: crypto.randomUUID(),
+		previewUrl: url,
+		uploadedUrl: url,
+		uploadedKey: '',
+		status: 'done',
+		errorMsg: '',
+		answer: '',
+		hints: [],
+		gridSize: 5,
+		timeLimit: '',
+		maxReveal: ''
+	};
+}
+
+export function addSlotsFromLibrary(urls: string[]) {
+	if (!urls.length) return;
+	gameCreateStore.update((s) => ({ ...s, slots: [...s.slots, ...urls.map(slotFromUrl)] }));
+}
+
+/** Swaps one round's picture for a library picture; answer, hints and settings stay. */
+export function setSlotFromLibrary(slotId: string, url: string) {
+	gameCreateStore.update((s) => ({
+		...s,
+		slots: s.slots.map((sl) => {
+			if (sl._id !== slotId) return sl;
+			if (sl.previewUrl.startsWith('blob:')) URL.revokeObjectURL(sl.previewUrl);
+			return { ...sl, previewUrl: url, uploadedUrl: url, uploadedKey: '', status: 'done', errorMsg: '' };
+		})
+	}));
+}
+
+export function setThumbnailFromLibrary(url: string) {
+	const { thumbnailPreview } = get(gameCreateStore);
+	if (thumbnailPreview.startsWith('blob:')) URL.revokeObjectURL(thumbnailPreview);
+	gameCreateStore.update((s) => ({
+		...s,
+		thumbnailPreview: url,
+		thumbnailUrl: url,
+		thumbnailKey: '',
+		thumbnailStatus: 'done',
+		thumbnailError: '',
+		thumbnailPosition: { x: 50, y: 50 }
+	}));
 }
 
 export function removeThumbnail() {
