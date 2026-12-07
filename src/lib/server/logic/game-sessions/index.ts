@@ -1,5 +1,5 @@
 import { db } from '$lib/server/db';
-import { gameSessions } from '$lib/server/db/GamesModel';
+import { gameSessions } from '$lib/server/db/GameSessionsModel';
 import { eq, isNull, and, inArray, sql, desc } from 'drizzle-orm';
 
 // ---------------------------------------------------------------------------
