@@ -466,7 +466,7 @@
 										เปลี่ยนรูป
 										<input
 											type="file"
-											accept="image/png,image/jpeg,image/webp"
+											accept="image/png,image/jpeg,image/webp,image/gif"
 											onchange={handleThumbnailPick}
 											class="sr-only"
 										/>
@@ -517,10 +517,10 @@
 										<path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
 									</svg>
 									<span class="text-sm font-medium text-gray-400">คลิกเพื่อเลือกภาพปก</span>
-									<span class="text-xs text-gray-300">PNG · JPG · WebP · แนะนำสัดส่วน 16:9</span>
+									<span class="text-xs text-gray-300">PNG · JPG · WebP · GIF · แนะนำสัดส่วน 16:9</span>
 									<input
 										type="file"
-										accept="image/png,image/jpeg,image/webp"
+										accept="image/png,image/jpeg,image/webp,image/gif"
 										onchange={handleThumbnailPick}
 										class="sr-only"
 									/>
@@ -588,7 +588,7 @@
 				<input
 					bind:this={fileInputEl}
 					type="file"
-					accept="image/png,image/jpeg,image/webp"
+					accept="image/png,image/jpeg,image/webp,image/gif"
 					multiple
 					onchange={(e) => {
 						const input = e.target as HTMLInputElement;
@@ -685,7 +685,7 @@
 									{isDragging ? 'วางรูปที่นี่' : 'ลากและวางรูปภาพที่นี่'}
 								</p>
 								<p class="text-xs text-gray-400">
-									หรือกดปุ่ม "เพิ่มรูป"{isLoggedIn ? ' / "เลือกจากคลัง"' : ''} · PNG · JPG · WEBP ≤ 5 MB
+									หรือกดปุ่ม "เพิ่มรูป"{isLoggedIn ? ' / "เลือกจากคลัง"' : ''} · PNG · JPG · WEBP · GIF ≤ 5 MB
 								</p>
 							</div>
 						</div>
@@ -872,7 +872,7 @@
 													เปลี่ยนรูป
 													<input
 														type="file"
-														accept="image/png,image/jpeg,image/webp"
+														accept="image/png,image/jpeg,image/webp,image/gif"
 														onchange={(e) => handleFilePick(slot._id, e)}
 														class="sr-only"
 													/>
@@ -911,10 +911,10 @@
 												/><polyline points="21 15 16 10 5 21" />
 											</svg>
 											<span class="text-xs text-gray-400">คลิกเพื่อเลือกรูป</span>
-											<span class="text-xs text-gray-300">PNG · JPG · WEBP ≤ 5 MB</span>
+											<span class="text-xs text-gray-300">PNG · JPG · WEBP · GIF ≤ 5 MB</span>
 											<input
 												type="file"
-												accept="image/png,image/jpeg,image/webp"
+												accept="image/png,image/jpeg,image/webp,image/gif"
 												onchange={(e) => handleFilePick(slot._id, e)}
 												class="sr-only"
 											/>

@@ -57,7 +57,7 @@
 	} = $props();
 
 	const PAGE_SIZE = 40;
-	const ACCEPT = ['image/png', 'image/jpeg', 'image/webp'];
+	const ACCEPT = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 	const MAX_BYTES = 5 * 1024 * 1024; // same limit as the server
 	const TABLET_QUERY = '(min-width: 768px)';
 
@@ -205,7 +205,7 @@
 
 	async function uploadOne(file: File) {
 		if (!ACCEPT.includes(file.type)) {
-			uploadError = 'รองรับเฉพาะไฟล์ PNG, JPEG หรือ WebP';
+			uploadError = 'รองรับเฉพาะไฟล์ PNG, JPEG, WebP หรือ GIF';
 			return;
 		}
 		if (file.size > MAX_BYTES) {

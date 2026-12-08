@@ -4,7 +4,7 @@ import { env } from '$env/dynamic/private';
 import { r2 } from './r2';
 import { imageDimensions } from './image-dimensions';
 
-const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 type AllowedMime = (typeof ALLOWED_TYPES)[number];
@@ -17,7 +17,8 @@ function extensionFromMime(mime: AllowedMime): string {
 	const map: Record<AllowedMime, string> = {
 		'image/png': 'png',
 		'image/jpeg': 'jpg',
-		'image/webp': 'webp'
+		'image/webp': 'webp',
+		'image/gif': 'gif'
 	};
 	return map[mime];
 }
@@ -35,7 +36,7 @@ export async function uploadImage(
 	height: number | null;
 }> {
 	if (!isAllowedType(file.type)) {
-		throw new Error(`Invalid file type: ${file.type}. Allowed: png, jpeg, webp`);
+		throw new Error(`Invalid file type: ${file.type}. Allowed: png, jpeg, webp, gif`);
 	}
 
 	if (file.size > MAX_SIZE_BYTES) {

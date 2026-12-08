@@ -1,11 +1,11 @@
 /**
- * Reads the pixel size of a PNG, JPEG or WebP file from its header, without decoding it.
+ * Reads the pixel size of a PNG, JPEG, WebP or GIF file from its header, without decoding it.
  * Returns null when the format is not recognised or the header is cut short; callers treat
  * the size as unknown then (the library measures the picture in the browser instead).
  */
 export function imageDimensions(buf: Buffer): { width: number; height: number } | null {
 	try {
-		return png(buf) ?? jpeg(buf) ?? webp(buf);
+		return png(buf) ?? jpeg(buf) ?? webp(buf) ?? gif(buf);
 	} catch {
 		return null;
 	}
@@ -54,4 +54,12 @@ function webp(b: Buffer) {
 	}
 	if (chunk === 'VP8X') return valid(b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1);
 	return null;
+}
+
+// GIF: "GIF87a"/"GIF89a" signature, then the logical screen width and height (little-endian).
+function gif(b: Buffer) {
+	if (b.length < 10) return null;
+	const sig = b.toString('ascii', 0, 6);
+	if (sig !== 'GIF87a' && sig !== 'GIF89a') return null;
+	return valid(b.readUInt16LE(6), b.readUInt16LE(8));
 }
