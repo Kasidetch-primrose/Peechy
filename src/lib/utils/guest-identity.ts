@@ -1,29 +1,47 @@
-const GUEST_ID_KEY = 'peechy_guest_id';
+import { authFetch } from '$lib/data/stores/authUser';
+
+const GUEST_TOKEN_KEY = 'peechy_guest_token';
 const GUEST_NAME_KEY = 'peechy_guest_name';
+const LEGACY_GUEST_ID_KEY = 'peechy_guest_id'; // client-made ids from before tokens; no longer trusted
 
 export interface PlayerIdentity {
 	id: string;
 	name: string;
 }
 
+export interface RealtimeIdentity {
+	token: string;
+	playerId: string;
+	kind: 'user' | 'guest';
+}
+
 /**
- * Guest ids must start with "guest_" — the realtime server (isGuestId in
- * realtime-server/src/game.ts) uses this prefix to exclude guests from the
- * multiplayer_results DB write at game end. The id is kept stable per
- * browser so a guest can reconnect to the same room after a refresh.
+ * Asks the web app for the token the realtime server checks on connect
+ * (POST /api/realtime/token). Logged-in users get one for their user id;
+ * guests get a server-made "guest_…" id, and the token proving it is kept in
+ * localStorage so the same browser stays the same guest (and can rejoin a room
+ * after a refresh). The realtime server excludes "guest_" ids from the
+ * multiplayer_results write at game end.
  */
-export function getGuestId(): string {
-	if (typeof localStorage === 'undefined') return '';
-	let id = localStorage.getItem(GUEST_ID_KEY);
-	if (!id) {
-		// getRandomValues works over plain http://<LAN-IP> (phones); randomUUID doesn't.
-		const suffix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) =>
-			b.toString(16).padStart(2, '0')
-		).join('');
-		id = `guest_${suffix}`;
-		localStorage.setItem(GUEST_ID_KEY, id);
+export async function fetchRealtimeIdentity(): Promise<RealtimeIdentity> {
+	const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(GUEST_TOKEN_KEY);
+	const res = await authFetch('/api/realtime/token', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ guestToken: stored })
+	});
+	if (!res.ok) throw new Error('ยืนยันตัวตนไม่สำเร็จ');
+	const identity: RealtimeIdentity = await res.json();
+	if (identity.kind === 'guest' && typeof localStorage !== 'undefined') {
+		localStorage.setItem(GUEST_TOKEN_KEY, identity.token);
+		localStorage.removeItem(LEGACY_GUEST_ID_KEY);
 	}
-	return id;
+	return identity;
+}
+
+/** This browser's guest id, as the server issued it. */
+export async function getGuestId(): Promise<string> {
+	return (await fetchRealtimeIdentity()).playerId;
 }
 
 /** Last nickname a guest typed — used only to prefill the prompt, never to skip it. */

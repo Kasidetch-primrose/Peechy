@@ -12,66 +12,10 @@
 	} from '$lib/data/stores/game-detail';
 	import { authUserStore } from '$lib/data/stores/authUser';
 	import Avatar from '$lib/components/Avatar.svelte';
-	// ── "เล่นหลายคน" (create multiplayer room) logic — commented out while
-	// realtime-server (Railway) is offline. To restore: uncomment this import
-	// block, the state + functions block below, and swap the disabled button +
-	// toast markup back to the original modal-opening button and modal (see
-	// matching comments further down). See memory:
-	// peechy-multiplayer-temporarily-disabled for the full picture.
-	// import { connect, createRoom } from '$lib/data/stores/multiplayer';
-	// import type { TurnDuration } from '$lib/data/interface/multiplayer';
-	// import { saveGuestName, getGuestId, type PlayerIdentity } from '$lib/utils/guest-identity';
-	// import GuestNameModal from '$lib/components/GuestNameModal.svelte';
 
 	let confirmDelete = $state(false);
 	let deleting = $state(false);
 	let deleteError = $state('');
-
-	// let showMultiplayerModal = $state(false);
-	// let turnDuration = $state<TurnDuration>(30);
-	// let creatingRoom = $state(false);
-	// let createRoomError = $state('');
-	// let showGuestModal = $state(false);
-
-	// async function proceedCreateRoom(identity: PlayerIdentity) {
-	// 	const id = $gameDetailStore.game?.id;
-	// 	if (!id) return;
-	// 	creatingRoom = true;
-	// 	createRoomError = '';
-	// 	connect(identity.id, identity.name);
-	// 	const code = await createRoom(id, turnDuration);
-	// 	creatingRoom = false;
-	// 	if (!code) {
-	// 		createRoomError = 'สร้างห้องไม่สำเร็จ ลองอีกครั้ง';
-	// 		return;
-	// 	}
-	// 	goto(`/game/multiplayer/lobby/${code}`);
-	// }
-
-	// async function handleCreateRoom() {
-	// 	const user = $authUserStore.user;
-	// 	if (user) {
-	// 		await proceedCreateRoom({ id: String(user.id), name: user.username });
-	// 		return;
-	// 	}
-	// 	// Guests are always prompted for a nickname, even if they've played before.
-	// 	showGuestModal = true;
-	// }
-
-	// function handleGuestConfirm(name: string) {
-	// 	saveGuestName(name);
-	// 	proceedCreateRoom({ id: getGuestId(), name });
-	// }
-
-	// Multiplayer backend is offline (Railway trial expired) — "เล่นหลายคน"
-	// just surfaces this message instead of opening the room-creation modal.
-	let toast = $state<string | null>(null);
-	let toastTimer: ReturnType<typeof setTimeout> | undefined;
-	function showComingSoonToast() {
-		toast = '🚧 ฟีเจอร์นี้อยู่ระหว่างการพัฒนา จะพร้อมใช้งานเร็วๆ นี้';
-		clearTimeout(toastTimer);
-		toastTimer = setTimeout(() => (toast = null), 2500);
-	}
 
 	async function handleDelete() {
 		const id = $gameDetailStore.game?.id;
@@ -396,84 +340,12 @@
 				>
 					{images.length === 0 ? 'ยังไม่มีรูปภาพ' : '▶ เริ่มเล่น'}
 				</button>
-				<!-- Original "เล่นหลายคน" button opened showMultiplayerModal — commented
-				     out below, replaced by the disabled/toast version while the
-				     realtime-server backend is offline.
-				<button
-					onclick={() => {
-						showMultiplayerModal = true;
-						createRoomError = '';
-					}}
-					disabled={images.length === 0}
-					class="rounded-xl bg-secondary-lavender px-8 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:brightness-95 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-				>
-					👥 เล่นหลายคน
-				</button>
-				-->
-				<button
-					onclick={showComingSoonToast}
-					class="rounded-xl bg-secondary-lavender/50 px-8 py-3 text-base font-semibold text-white/80 shadow-sm transition-colors hover:brightness-95 active:scale-95"
-				>
-					👥 เล่นหลายคน
-				</button>
 			</div>
 		</div>
 		<!-- </div> -->
 	</div>
 {/if}
 
-<!-- Multiplayer room creation modal — commented out while realtime-server is
-     offline. Restore by uncommenting this block along with the state/logic
-     and the original button above.
-{#if showMultiplayerModal}
-	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
-		role="dialog"
-		aria-modal="true"
-	>
-		<div class="mx-4 w-full max-w-[36rem] rounded-2xl bg-white p-6 shadow-xl">
-			<h3 class="text-base font-semibold text-gray-900">สร้างห้องเล่นหลายคน</h3>
-			<p class="mt-1 text-sm text-gray-500">เลือกเวลาต่อตา แล้วระบบจะสร้างรหัสห้อง 5 หลักให้</p>
-
-			<div class="mt-4 flex gap-2">
-				{#each [15, 30, 60] as const as sec}
-					<button
-						type="button"
-						onclick={() => (turnDuration = sec)}
-						class="flex-1 rounded-xl border py-2 text-sm font-medium transition-colors {turnDuration ===
-						sec
-							? 'border-primary-500 bg-primary-500 text-white'
-							: 'border-gray-200 text-gray-600 hover:border-primary-300'}"
-					>
-						{sec}s
-					</button>
-				{/each}
-			</div>
-
-			{#if createRoomError}
-				<p class="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{createRoomError}</p>
-			{/if}
-
-			<div class="mt-5 flex gap-3">
-				<button
-					onclick={() => (showMultiplayerModal = false)}
-					disabled={creatingRoom}
-					class="flex-1 rounded-xl border border-gray-200 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
-				>
-					ยกเลิก
-				</button>
-				<button
-					onclick={handleCreateRoom}
-					disabled={creatingRoom}
-					class="flex-1 rounded-xl bg-primary-500 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-400 disabled:opacity-50"
-				>
-					{creatingRoom ? 'กำลังสร้าง...' : 'สร้างห้อง'}
-				</button>
-			</div>
-		</div>
-	</div>
-{/if}
--->
 
 <!-- Delete confirmation modal -->
 {#if confirmDelete}
@@ -516,20 +388,4 @@
 	</div>
 {/if}
 
-{#if toast}
-	<div
-		class="pointer-events-none fixed top-20 left-1/2 z-[80] -translate-x-1/2 rounded-2xl bg-gray-900/90 px-4 py-3 text-center text-sm text-white shadow-xl"
-		role="status"
-	>
-		{toast}
-	</div>
-{/if}
 
-<!-- Original guest-nickname modal for room creation — commented out with the
-     rest of the multiplayer logic above.
-<GuestNameModal
-	bind:open={showGuestModal}
-	onConfirm={handleGuestConfirm}
-	onCancel={() => (showGuestModal = false)}
-/>
--->

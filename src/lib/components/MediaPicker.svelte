@@ -29,6 +29,7 @@
 		usedUrls = [],
 		uploadPurpose = 'reveal',
 		refreshKey = 0,
+		labels = {},
 		onPick,
 		onCancelTarget,
 		onCollapse,
@@ -49,6 +50,8 @@
 		uploadPurpose?: 'reveal' | 'game-thumbnail';
 		/** Docked: change it when pictures were uploaded elsewhere on the page, to show them. */
 		refreshKey?: number;
+		/** Wording for pages other than the game builder (defaults talk about game rounds). */
+		labels?: { pick?: string; subtitle?: string; used?: string; slotBanner?: string };
 		onPick?: (item: IMediaItem) => void;
 		onCancelTarget?: () => void;
 		onCollapse?: () => void;
@@ -166,9 +169,12 @@
 		return parts.join(' · ') || 'ยังไม่ได้ใช้';
 	}
 
-	const pickHint = $derived(target === 'cover' ? 'ใช้เป็นภาพปก' : target === 'slot' ? 'ใช้รูปนี้' : '+ เพิ่มเป็นรอบใหม่');
+	const pickHint = $derived(
+		target === 'cover' ? 'ใช้เป็นภาพปก' : target === 'slot' ? 'ใช้รูปนี้' : (labels.pick ?? '+ เพิ่มเป็นรอบใหม่')
+	);
+	const usedLabel = $derived(labels.used ?? 'ในเกมนี้');
 	const targetBanner = $derived(
-		target === 'cover' ? 'เลือกภาพปก: แตะรูปที่ต้องการ' : target === 'slot' ? 'เปลี่ยนรูปของรอบนี้: แตะรูปที่ต้องการ' : ''
+		target === 'cover' ? 'เลือกภาพปก: แตะรูปที่ต้องการ' : target === 'slot' ? (labels.slotBanner ?? 'เปลี่ยนรูปของรอบนี้: แตะรูปที่ต้องการ') : ''
 	);
 
 	// ── Justified rows ─────────────────────────────────────────────────────────
@@ -393,7 +399,7 @@
 							type="button"
 							onclick={() => onTileClick(item)}
 							aria-pressed={docked ? undefined : order > 0}
-							aria-label={`${docked ? pickHint : (item.originalName ?? 'รูป')} · ${usageLabel(item)}${inGame ? ' · อยู่ในเกมนี้แล้ว' : ''}`}
+							aria-label={`${docked ? pickHint : (item.originalName ?? 'รูป')} · ${usageLabel(item)}${inGame ? ` · ${usedLabel}แล้ว` : ''}`}
 							title={usageLabel(item)}
 							class="group relative block w-full overflow-hidden rounded-xl bg-gray-100 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 active:scale-[0.97]"
 							style="aspect-ratio: {r}"
@@ -420,7 +426,7 @@
 
 							{#if inGame}
 								<span class="absolute top-1 left-1 rounded-full bg-white/90 px-1.5 py-px text-[10px] font-medium text-gray-600 shadow-sm">
-									ในเกมนี้
+									{usedLabel}
 								</span>
 							{/if}
 							{#if item.kind === 'gif'}
@@ -464,7 +470,7 @@
 				<h2 class="text-base font-semibold text-gray-900">คลังรูป</h2>
 				<p class="mt-0.5 text-xs text-gray-400">
 					{#if total}
-						รูปของคุณ {total} รูป · แตะรูปเพื่อเพิ่มลงเกม
+						รูปของคุณ {total} รูป · {labels.subtitle ?? 'แตะรูปเพื่อเพิ่มลงเกม'}
 					{:else if !loading}
 						อัปโหลดครั้งเดียว ใช้ซ้ำได้ทุกเกม
 					{:else}

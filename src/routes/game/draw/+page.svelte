@@ -26,11 +26,15 @@
 		showGuestModal = true;
 	}
 
-	function handleGuestConfirm(name: string) {
+	async function handleGuestConfirm(name: string) {
 		saveGuestName(name);
 		const action = pendingAction;
 		pendingAction = null;
-		void action?.({ id: getGuestId(), name });
+		try {
+			void action?.({ id: await getGuestId(), name });
+		} catch (e) {
+			drawingStore.update((s) => ({ ...s, error: (e as Error).message }));
+		}
 	}
 
 	function handleCreate() {

@@ -341,11 +341,16 @@
 		showGuestModal = true;
 	});
 
-	function handleGuestConfirm(name: string) {
+	async function handleGuestConfirm(name: string) {
 		saveGuestName(name);
 		showGuestModal = false;
 		joinedCode = code;
-		connect(getGuestId(), name);
+		try {
+			connect(await getGuestId(), name);
+		} catch (e) {
+			drawingStore.update((s) => ({ ...s, error: (e as Error).message }));
+			return;
+		}
 		joinRoom(code);
 	}
 

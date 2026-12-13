@@ -20,7 +20,3 @@ export function checkGuess(guess: string, answer: string): GuessOutcome {
 
 	return fuse.search(normGuess).length > 0 ? 'close' : 'wrong';
 }
-
-export function computeScore(tilesRevealed: number, totalTiles: number): number {
-	return Math.round((1 - tilesRevealed / totalTiles) * 100);
-}

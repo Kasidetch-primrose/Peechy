@@ -2,19 +2,24 @@
 	import { get } from 'svelte/store';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { authUserStore } from '$lib/data/stores/authUser';
 	import {
 		multiplayerStore,
-		connect,
 		revealTile,
 		submitGuess,
 		useHint,
 		leaveRoom
 	} from '$lib/data/stores/multiplayer';
+	import { totalScore } from '$lib/data/interface/multiplayer';
 
 	const code = $derived(page.params.code ?? '');
 	const selfId = $derived($multiplayerStore.selfId);
 	const isMyTurn = $derived($multiplayerStore.currentTurnPlayerId === selfId);
+	const gridSize = $derived($multiplayerStore.room?.gridSize ?? 5);
+	const maxReveal = $derived($multiplayerStore.room?.maxReveal ?? gridSize * gridSize);
+	// My own picture: I already know the answer, so I sit this image round out.
+	const isMyImage = $derived($multiplayerStore.currentImage?.uploaderId === selfId);
+	const nameOf = (id: string | null | undefined) =>
+		$multiplayerStore.players.find((p) => p.id === id)?.name ?? '...';
 
 	let guessInput = $state('');
 	let timeLeft = $state<number | null>(null);
@@ -43,11 +48,7 @@
 		useHint();
 	}
 
-	const hintPenalty = $derived.by(() => {
-		const image = $multiplayerStore.currentImage;
-		if (!image) return 0;
-		return Math.round(100 / (image.gridSize * image.gridSize));
-	});
+	const hintPenalty = $derived(Math.round(100 / (gridSize * gridSize)));
 
 	// Track container size and natural image dimensions to align the tile
 	// grid to the actually-rendered (object-contain) image rect, same as singleplayer.
@@ -92,18 +93,10 @@
 	});
 
 	$effect(() => {
-		// Already connected (the normal path — arrived here from the lobby).
-		if (get(multiplayerStore).selfId) return;
-
-		const user = $authUserStore.user;
-		if (user) {
-			connect(String(user.id), user.username);
-			return;
-		}
-
-		// Guest with no active session (e.g. hard refresh mid-game) — the
-		// lobby handles reconnecting/prompting, and will bounce straight
-		// back here once the room's status comes back as "playing".
+		// Arrived from the lobby with the room loaded: nothing to do. After a hard refresh the
+		// store is empty — the lobby rejoins (the server lets players back in mid-game) and
+		// bounces straight back here once it sees the room is playing.
+		if (get(multiplayerStore).room?.code === code) return;
 		goto(`/game/multiplayer/lobby/${code}`);
 	});
 
@@ -169,22 +162,26 @@
 		goto('/');
 	}
 
-	const sortedPlayers = $derived([...$multiplayerStore.players].sort((a, b) => b.score - a.score));
+	const sortedPlayers = $derived(
+		[...$multiplayerStore.players].sort((a, b) => totalScore(b) - totalScore(a))
+	);
 </script>
 
 <svelte:window onkeydown={onKeydown} />
 
 {#if $multiplayerStore.currentImage}
 	{@const image = $multiplayerStore.currentImage}
-	{@const total = image.gridSize * image.gridSize}
+	{@const total = gridSize * gridSize}
 	{@const revealed = $multiplayerStore.revealedTiles}
 
 	<div
 		class="flex h-screen flex-col bg-linear-to-br from-primary-100/40 via-white to-primary-100/20"
 	>
 		<!-- ── Top bar: scoreboard + leave ───────────────────────────────────── -->
+		<!-- relative z-20: backdrop-blur makes this bar its own stacking context, so without it
+		     the hint popup inside would be painted under the tile grid below. -->
 		<div
-			class="flex items-center justify-between border-b border-primary-100/60 bg-white/50 px-4 py-3 backdrop-blur-sm"
+			class="relative z-20 flex items-center justify-between border-b border-primary-100/60 bg-white/50 px-4 py-3 backdrop-blur-sm"
 		>
 			<button
 				type="button"
@@ -269,14 +266,31 @@
 						class="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium {player.id ===
 						$multiplayerStore.currentTurnPlayerId
 							? 'bg-primary-500 text-white'
-							: 'bg-primary-100/60 text-gray-600'}"
+							: 'bg-primary-100/60 text-gray-600'} {player.connected ? '' : 'opacity-50'}"
+						title="ทาย {player.guessScore} · โจทย์ {player.uploadScore}"
 					>
+						{#if player.id === image.uploaderId}🎨{/if}
 						{player.name}
-						<span class="font-bold">{player.score}</span>
+						<span class="font-bold">{totalScore(player)}</span>
 					</span>
 				{/each}
 			</div>
 		</div>
+
+		<!-- ── Round info ───────────────────────────────────────────────────── -->
+		<div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-2 text-xs text-gray-500">
+			<span>
+				รูปที่ {$multiplayerStore.room?.roundNumber ?? 1}/{$multiplayerStore.totalImages} ·
+				<b class="text-gray-700">รูปของ {image.uploaderId === selfId ? 'คุณ' : image.uploaderName}</b>
+			</span>
+			<span>เปิดแล้ว {revealed.length}/{maxReveal} ช่อง</span>
+		</div>
+
+		{#if isMyImage}
+			<div class="mx-4 mt-2 rounded-xl bg-secondary-lavender/30 px-4 py-2 text-center text-sm text-gray-700">
+				🎨 รูปนี้เป็นของคุณ — นั่งดูเพื่อนทายได้เลย ยิ่งต้องเปิดเยอะก่อนมีคนทายถูก คุณยิ่งได้คะแนนโจทย์
+			</div>
+		{/if}
 
 		<!-- ── Turn indicator + timer ───────────────────────────────────────── -->
 		<div
@@ -287,7 +301,9 @@
 			<span class={isMyTurn ? 'font-semibold text-success' : 'text-gray-500'}>
 				{isMyTurn
 					? '🟢 ตาคุณ!'
-					: `ตาของ ${$multiplayerStore.players.find((p) => p.id === $multiplayerStore.currentTurnPlayerId)?.name ?? '...'}`}
+					: $multiplayerStore.currentTurnPlayerId
+						? `ตาของ ${nameOf($multiplayerStore.currentTurnPlayerId)}`
+						: ''}
 			</span>
 			{#if timeLeft !== null && $multiplayerStore.roundPhase === 'none'}
 				<span
@@ -318,7 +334,7 @@
 				{#if $multiplayerStore.roundPhase !== 'answer'}
 					<div
 						class="absolute grid"
-						style="{imageAreaStyle} grid-template-columns: repeat({image.gridSize}, 1fr); grid-template-rows: repeat({image.gridSize}, 1fr);"
+						style="{imageAreaStyle} grid-template-columns: repeat({gridSize}, 1fr); grid-template-rows: repeat({gridSize}, 1fr);"
 					>
 						{#each Array(total) as _, i (i)}
 							{@const isRevealed = revealed.includes(i)}
@@ -342,13 +358,30 @@
 				{/if}
 
 				{#if $multiplayerStore.roundPhase === 'answer' && $multiplayerStore.revealedAnswer}
-					<div class="pointer-events-none absolute inset-0 flex items-start justify-center pt-3">
+					{@const outcome = $multiplayerStore.lastRound}
+					<div
+						class="pointer-events-none absolute inset-0 flex flex-col items-center justify-start gap-2 pt-3"
+					>
 						<span
 							class="rounded-full border border-white/60 bg-white/95 px-4 py-1.5 text-sm font-semibold text-gray-700 shadow-sm"
 						>
 							คำตอบ: {$multiplayerStore.revealedAnswer}
 							{#if breakLeft !== null}<span class="ml-1 text-gray-400">({breakLeft}s)</span>{/if}
 						</span>
+						{#if outcome}
+							<span
+								class="rounded-2xl border border-white/60 bg-white/95 px-4 py-1.5 text-center text-xs text-gray-600 shadow-sm"
+							>
+								{#if outcome.solverId}
+									🎉 {outcome.solverId === selfId ? 'คุณ' : nameOf(outcome.solverId)} ทายถูก
+									<b class="text-success">+{outcome.guessScore}</b>
+									· 🎨 {outcome.uploaderId === selfId ? 'คุณ' : nameOf(outcome.uploaderId)} ได้คะแนนโจทย์
+									<b class="text-primary-600">+{outcome.uploaderScore}</b>
+								{:else}
+									😮 ไม่มีใครทายถูก (เปิดไป {outcome.revealed} ช่อง)
+								{/if}
+							</span>
+						{/if}
 					</div>
 				{/if}
 
@@ -367,7 +400,9 @@
 						>
 							{isNextMe
 								? 'เตรียมตัวให้พร้อม! ตาคุณ'
-								: `เตรียมตัวให้พร้อม! ตาของ ${nextPlayer?.name ?? '...'}`}
+								: nextPlayer
+									? `เตรียมตัวให้พร้อม! ตาของ ${nextPlayer.name}`
+									: 'เตรียมรูปถัดไป...'}
 							{#if breakLeft !== null}<br /><span class="text-sm font-normal text-gray-500"
 									>ใน {breakLeft} วินาที</span
 								>{/if}

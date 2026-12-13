@@ -51,15 +51,20 @@
 		showGuestModal = true;
 	}
 
-	function handleGuestConfirm(name: string) {
+	async function handleGuestConfirm(name: string) {
 		saveGuestName(name);
-		proceedJoin({ id: getGuestId(), name });
+		try {
+			await proceedJoin({ id: await getGuestId(), name });
+		} catch {
+			joining = false;
+		}
 	}
 
 	const navLinks = [
 		{ href: '/', label: 'หน้าหลัก' },
 		{ href: '/game/create', label: 'สร้างเกม' },
 		{ href: '/games', label: 'เปิดป้ายทายภาพ' },
+		{ href: '/game/multiplayer', label: 'เล่นหลายคน' },
 		{ href: '/artworks', label: 'วาดรูปด้วยกัน' }
 	];
 
