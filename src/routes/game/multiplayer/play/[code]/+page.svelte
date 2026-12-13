@@ -2,21 +2,95 @@
 	import { get } from 'svelte/store';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { authUserStore } from '$lib/data/stores/authUser';
 	import {
+		MAX_GUESSES_PER_TURN,
 		multiplayerStore,
-		connect,
 		revealTile,
 		submitGuess,
 		useHint,
 		leaveRoom
 	} from '$lib/data/stores/multiplayer';
+	import { totalScore } from '$lib/data/interface/multiplayer';
 
 	const code = $derived(page.params.code ?? '');
 	const selfId = $derived($multiplayerStore.selfId);
 	const isMyTurn = $derived($multiplayerStore.currentTurnPlayerId === selfId);
+	const gridSize = $derived($multiplayerStore.room?.gridSize ?? 5);
+	const maxReveal = $derived($multiplayerStore.room?.maxReveal ?? gridSize * gridSize);
+	// My own picture: I already know the answer, so I sit this image round out.
+	const isMyImage = $derived($multiplayerStore.currentImage?.uploaderId === selfId);
+	const nameOf = (id: string | null | undefined) =>
+		$multiplayerStore.players.find((p) => p.id === id)?.name ?? '...';
 
 	let guessInput = $state('');
+
+	// Fit the whole game (picture + answer box) in the window under the site navbar, so nobody
+	// has to scroll to type an answer. The navbar's height varies, so measure where we start.
+	let pageEl = $state<HTMLDivElement>();
+	let pageTop = $state(0);
+	$effect(() => {
+		const el = pageEl;
+		if (!el) return;
+		const measure = () => (pageTop = Math.max(0, el.getBoundingClientRect().top + window.scrollY));
+		measure();
+		const header = document.querySelector('body header');
+		const observer = new ResizeObserver(measure);
+		if (header) observer.observe(header);
+		window.addEventListener('resize', measure);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('resize', measure);
+		};
+	});
+	let guessInputEl = $state<HTMLInputElement>();
+
+	// One tile per turn: once mine is open, clicking another tile flashes it red and tells me
+	// to guess instead (the server would ignore the reveal anyway).
+	const tileUsed = $derived(isMyTurn && $multiplayerStore.turnTileOpened);
+	// What's left of my turn: one tile, and MAX_GUESSES_PER_TURN guesses.
+	const revealsLeft = $derived($multiplayerStore.turnTileOpened ? 0 : 1);
+	const guessesLeft = $derived(Math.max(0, MAX_GUESSES_PER_TURN - $multiplayerStore.turnGuessAttempts));
+	const canGuess = $derived(isMyTurn && guessesLeft > 0);
+	let deniedTile = $state<number | null>(null);
+	let tileNotice = $state(false);
+	let deniedTimer: ReturnType<typeof setTimeout> | undefined;
+	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function handleTileClick(i: number) {
+		if (!isMyTurn) return;
+		if (!tileUsed) {
+			revealTile(i);
+			return;
+		}
+		clearTimeout(deniedTimer);
+		clearTimeout(noticeTimer);
+		deniedTile = i;
+		tileNotice = true;
+		deniedTimer = setTimeout(() => (deniedTile = null), 700);
+		noticeTimer = setTimeout(() => (tileNotice = false), 2500);
+		guessInputEl?.focus();
+	}
+
+	// A turn that restarts straight away for the same player (2-player game, or everyone else
+	// dropped) has no "next player" break, so flash why the last one ended instead.
+	let againNotice = $state<'timeout' | 'done' | null>(null);
+	let againTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		void $multiplayerStore.turnStartedAt;
+		const again = get(multiplayerStore).turnAgain;
+		clearTimeout(againTimer);
+		againNotice = again;
+		if (again) againTimer = setTimeout(() => (againNotice = null), 2000);
+	});
+
+	// A new turn (or the picture ending) clears the warning.
+	$effect(() => {
+		void $multiplayerStore.turnStartedAt;
+		clearTimeout(deniedTimer);
+		clearTimeout(noticeTimer);
+		deniedTile = null;
+		tileNotice = false;
+	});
 	let timeLeft = $state<number | null>(null);
 	let timerHandle: ReturnType<typeof setInterval> | null = null;
 	let breakLeft = $state<number | null>(null);
@@ -43,11 +117,7 @@
 		useHint();
 	}
 
-	const hintPenalty = $derived.by(() => {
-		const image = $multiplayerStore.currentImage;
-		if (!image) return 0;
-		return Math.round(100 / (image.gridSize * image.gridSize));
-	});
+	const hintPenalty = $derived(Math.round(100 / (gridSize * gridSize)));
 
 	// Track container size and natural image dimensions to align the tile
 	// grid to the actually-rendered (object-contain) image rect, same as singleplayer.
@@ -92,18 +162,10 @@
 	});
 
 	$effect(() => {
-		// Already connected (the normal path — arrived here from the lobby).
-		if (get(multiplayerStore).selfId) return;
-
-		const user = $authUserStore.user;
-		if (user) {
-			connect(String(user.id), user.username);
-			return;
-		}
-
-		// Guest with no active session (e.g. hard refresh mid-game) — the
-		// lobby handles reconnecting/prompting, and will bounce straight
-		// back here once the room's status comes back as "playing".
+		// Arrived from the lobby with the room loaded: nothing to do. After a hard refresh the
+		// store is empty — the lobby rejoins (the server lets players back in mid-game) and
+		// bounces straight back here once it sees the room is playing.
+		if (get(multiplayerStore).room?.code === code) return;
 		goto(`/game/multiplayer/lobby/${code}`);
 	});
 
@@ -155,7 +217,7 @@
 	});
 
 	function handleSubmit() {
-		if (!guessInput.trim() || !isMyTurn) return;
+		if (!guessInput.trim() || !canGuess) return;
 		submitGuess(guessInput);
 		guessInput = '';
 	}
@@ -169,22 +231,28 @@
 		goto('/');
 	}
 
-	const sortedPlayers = $derived([...$multiplayerStore.players].sort((a, b) => b.score - a.score));
+	const sortedPlayers = $derived(
+		[...$multiplayerStore.players].sort((a, b) => totalScore(b) - totalScore(a))
+	);
 </script>
 
 <svelte:window onkeydown={onKeydown} />
 
 {#if $multiplayerStore.currentImage}
 	{@const image = $multiplayerStore.currentImage}
-	{@const total = image.gridSize * image.gridSize}
+	{@const total = gridSize * gridSize}
 	{@const revealed = $multiplayerStore.revealedTiles}
 
 	<div
-		class="flex h-screen flex-col bg-linear-to-br from-primary-100/40 via-white to-primary-100/20"
+		bind:this={pageEl}
+		class="flex flex-col bg-linear-to-br from-primary-100/40 via-white to-primary-100/20"
+		style="height: calc(100dvh - {pageTop}px)"
 	>
 		<!-- ── Top bar: scoreboard + leave ───────────────────────────────────── -->
+		<!-- relative z-20: backdrop-blur makes this bar its own stacking context, so without it
+		     the hint popup inside would be painted under the tile grid below. -->
 		<div
-			class="flex items-center justify-between border-b border-primary-100/60 bg-white/50 px-4 py-3 backdrop-blur-sm"
+			class="relative z-20 flex items-center justify-between border-b border-primary-100/60 bg-white/50 px-4 py-3 backdrop-blur-sm"
 		>
 			<button
 				type="button"
@@ -269,14 +337,31 @@
 						class="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium {player.id ===
 						$multiplayerStore.currentTurnPlayerId
 							? 'bg-primary-500 text-white'
-							: 'bg-primary-100/60 text-gray-600'}"
+							: 'bg-primary-100/60 text-gray-600'} {player.connected ? '' : 'opacity-50'}"
+						title="ทาย {player.guessScore} · โจทย์ {player.uploadScore}"
 					>
+						{#if player.id === image.uploaderId}🎨{/if}
 						{player.name}
-						<span class="font-bold">{player.score}</span>
+						<span class="font-bold">{totalScore(player)}</span>
 					</span>
 				{/each}
 			</div>
 		</div>
+
+		<!-- ── Round info ───────────────────────────────────────────────────── -->
+		<div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-2 text-xs text-gray-500">
+			<span>
+				รูปที่ {$multiplayerStore.room?.roundNumber ?? 1}/{$multiplayerStore.totalImages} ·
+				<b class="text-gray-700">รูปของ {image.uploaderId === selfId ? 'คุณ' : image.uploaderName}</b>
+			</span>
+			<span>เปิดแล้ว {revealed.length}/{maxReveal} ช่อง</span>
+		</div>
+
+		{#if isMyImage}
+			<div class="mx-4 mt-2 rounded-xl bg-secondary-lavender/30 px-4 py-2 text-center text-sm text-gray-700">
+				🎨 รูปนี้เป็นของคุณ — นั่งดูเพื่อนทายได้เลย ยิ่งต้องเปิดเยอะก่อนมีคนทายถูก คุณยิ่งได้คะแนนโจทย์
+			</div>
+		{/if}
 
 		<!-- ── Turn indicator + timer ───────────────────────────────────────── -->
 		<div
@@ -284,11 +369,31 @@
 				? 'bg-success/15'
 				: ''}"
 		>
-			<span class={isMyTurn ? 'font-semibold text-success' : 'text-gray-500'}>
-				{isMyTurn
-					? '🟢 ตาคุณ!'
-					: `ตาของ ${$multiplayerStore.players.find((p) => p.id === $multiplayerStore.currentTurnPlayerId)?.name ?? '...'}`}
-			</span>
+			{#if isMyTurn}
+				<span class="flex flex-wrap items-center gap-2">
+					<span class="font-semibold text-success">🟢 ตาคุณ!</span>
+					<span
+						class="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium {revealsLeft > 0
+							? 'text-gray-700'
+							: 'text-gray-400'}"
+					>
+						เปิดได้อีก <b>{revealsLeft}</b> ช่อง
+					</span>
+					<span
+						class="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium {guessesLeft > 0
+							? 'text-gray-700'
+							: 'text-gray-400'}"
+					>
+						ตอบได้อีก <b>{guessesLeft}</b> ครั้ง
+					</span>
+				</span>
+			{:else}
+				<span class="text-gray-500">
+					{$multiplayerStore.currentTurnPlayerId
+						? `ตาของ ${nameOf($multiplayerStore.currentTurnPlayerId)}`
+						: ''}
+				</span>
+			{/if}
 			{#if timeLeft !== null && $multiplayerStore.roundPhase === 'none'}
 				<span
 					class="font-mono font-semibold tabular-nums {timeLeft <= 5
@@ -302,7 +407,7 @@
 
 		<!-- ── Tile grid ─────────────────────────────────────────────────────── -->
 		<div
-			class="flex min-h-0 flex-1 flex-col items-center gap-4 px-4 py-2 sm:px-8 md:px-16 lg:px-32"
+			class="flex min-h-0 flex-1 flex-col items-center gap-3 px-4 py-2 sm:px-8 md:px-16 lg:px-32"
 		>
 			<div
 				class="relative min-h-0 w-full flex-1 overflow-hidden rounded-2xl bg-primary-100/10 shadow-sm"
@@ -318,37 +423,95 @@
 				{#if $multiplayerStore.roundPhase !== 'answer'}
 					<div
 						class="absolute grid"
-						style="{imageAreaStyle} grid-template-columns: repeat({image.gridSize}, 1fr); grid-template-rows: repeat({image.gridSize}, 1fr);"
+						style="{imageAreaStyle} grid-template-columns: repeat({gridSize}, 1fr); grid-template-rows: repeat({gridSize}, 1fr);"
 					>
 						{#each Array(total) as _, i (i)}
 							{@const isRevealed = revealed.includes(i)}
+							{@const isDenied = deniedTile === i}
 							<button
 								type="button"
-								onclick={() => revealTile(i)}
+								onclick={() => handleTileClick(i)}
 								disabled={!isMyTurn || isRevealed}
-								class="flex items-center justify-center border border-primary-400/20 transition-all duration-200 {isRevealed
+								class="flex items-center justify-center border border-primary-400/20 {isRevealed
 									? 'bg-transparent'
-									: 'bg-primary-100 hover:bg-primary-400 hover:shadow-sm'} {isMyTurn && !isRevealed
-									? 'cursor-pointer'
+									: isDenied
+										? 'bg-error'
+										: tileUsed
+											? 'bg-primary-100'
+											: 'bg-primary-100 hover:bg-primary-400 hover:shadow-sm'} {isMyTurn && !isRevealed
+									? tileUsed
+										? 'cursor-not-allowed'
+										: 'cursor-pointer'
 									: 'cursor-default'}"
 								aria-label="เปิดช่อง {i + 1}"
 							>
 								{#if !isRevealed}
-									<span class="text-xs font-medium text-primary-500/70 select-none">{i + 1}</span>
+									<span
+										class="text-xs font-medium select-none {isDenied
+											? 'text-white'
+											: 'text-primary-500/70'}">{i + 1}</span
+									>
 								{/if}
 							</button>
 						{/each}
 					</div>
 				{/if}
 
+				{#if againNotice && $multiplayerStore.roundPhase === 'none'}
+					{@const who = isMyTurn ? 'คุณ' : nameOf($multiplayerStore.currentTurnPlayerId)}
+					<div
+						class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30 px-3"
+						role="status"
+					>
+						<span
+							class="rounded-2xl border border-primary-400 bg-white px-6 py-3 text-center text-base font-semibold text-gray-700 shadow-lg"
+						>
+							{againNotice === 'timeout' ? '⏰ หมดเวลา!' : '✋ ครบตาแล้ว'}
+							<br /><span class="text-sm font-normal text-gray-500"
+								>เริ่มตาใหม่ของ{who}ทันที{isMyTurn ? ` — เปิดได้อีก 1 ช่อง · ตอบได้อีก ${MAX_GUESSES_PER_TURN} ครั้ง` : ''}</span
+							>
+						</span>
+					</div>
+				{/if}
+
+				{#if tileNotice}
+					<div
+						class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30 px-3"
+						role="alert"
+					>
+						<span
+							class="rounded-2xl border border-error bg-white px-6 py-3 text-center text-base font-semibold text-error shadow-lg"
+						>
+							เปิดครบ 1 ช่องในตานี้แล้ว — ตอบได้อีก {guessesLeft} ครั้ง
+						</span>
+					</div>
+				{/if}
+
 				{#if $multiplayerStore.roundPhase === 'answer' && $multiplayerStore.revealedAnswer}
-					<div class="pointer-events-none absolute inset-0 flex items-start justify-center pt-3">
+					{@const outcome = $multiplayerStore.lastRound}
+					<div
+						class="pointer-events-none absolute inset-0 flex flex-col items-center justify-start gap-2 pt-3"
+					>
 						<span
 							class="rounded-full border border-white/60 bg-white/95 px-4 py-1.5 text-sm font-semibold text-gray-700 shadow-sm"
 						>
 							คำตอบ: {$multiplayerStore.revealedAnswer}
 							{#if breakLeft !== null}<span class="ml-1 text-gray-400">({breakLeft}s)</span>{/if}
 						</span>
+						{#if outcome}
+							<span
+								class="rounded-2xl border border-white/60 bg-white/95 px-4 py-1.5 text-center text-xs text-gray-600 shadow-sm"
+							>
+								{#if outcome.solverId}
+									🎉 {outcome.solverId === selfId ? 'คุณ' : nameOf(outcome.solverId)} ทายถูก
+									<b class="text-success">+{outcome.guessScore}</b>
+									· 🎨 {outcome.uploaderId === selfId ? 'คุณ' : nameOf(outcome.uploaderId)} ได้คะแนนโจทย์
+									<b class="text-primary-600">+{outcome.uploaderScore}</b>
+								{:else}
+									😮 ไม่มีใครทายถูก (เปิดไป {outcome.revealed} ช่อง)
+								{/if}
+							</span>
+						{/if}
 					</div>
 				{/if}
 
@@ -367,29 +530,33 @@
 						>
 							{isNextMe
 								? 'เตรียมตัวให้พร้อม! ตาคุณ'
-								: `เตรียมตัวให้พร้อม! ตาของ ${nextPlayer?.name ?? '...'}`}
+								: nextPlayer
+									? `เตรียมตัวให้พร้อม! ตาของ ${nextPlayer.name}`
+									: 'เตรียมรูปถัดไป...'}
 							{#if breakLeft !== null}<br /><span class="text-sm font-normal text-gray-500"
 									>ใน {breakLeft} วินาที</span
 								>{/if}
 						</span>
 					</div>
 				{/if}
-			</div>
 
-			<!-- ── Answer bubbles ───────────────────────────────────────────── -->
-			<div class="flex min-h-8 w-full flex-wrap items-center justify-center gap-2">
-				{#each $multiplayerStore.bubbles as bubble (bubble)}
-					{@const player = $multiplayerStore.players.find((p) => p.id === bubble.playerId)}
-					<span
-						class="rounded-full px-3 py-1 text-xs font-medium shadow-sm {bubble.result === 'correct'
-							? 'bg-success/90 text-black'
-							: bubble.result === 'close'
-								? 'bg-warning/90 text-black'
-								: 'bg-error/90 text-white'}"
-					>
-						{player?.name}: {bubble.guessText}
-					</span>
-				{/each}
+				<!-- ── Answer bubbles: float over the bottom of the picture ──────── -->
+				<div
+					class="pointer-events-none absolute inset-x-0 bottom-4 flex flex-wrap items-center justify-center gap-2 px-3"
+				>
+					{#each $multiplayerStore.bubbles as bubble (bubble)}
+						{@const player = $multiplayerStore.players.find((p) => p.id === bubble.playerId)}
+						<span
+							class="rounded-full border-2 border-white px-5 py-2 text-base font-semibold shadow-lg sm:text-lg {bubble.result === 'correct'
+								? 'bg-success text-black'
+								: bubble.result === 'close'
+									? 'bg-warning text-black'
+									: 'bg-error text-white'}"
+						>
+							{player?.name}: {bubble.guessText}
+						</span>
+					{/each}
+				</div>
 			</div>
 
 			<!-- ── Answer input ─────────────────────────────────────────────── -->
@@ -400,8 +567,13 @@
 					<input
 						type="text"
 						bind:value={guessInput}
-						disabled={!isMyTurn}
-						placeholder={isMyTurn ? 'พิมพ์คำตอบที่นี่...' : 'รอตาคุณ...'}
+						bind:this={guessInputEl}
+						disabled={!canGuess}
+						placeholder={!isMyTurn
+							? 'รอตาคุณ...'
+							: canGuess
+								? `พิมพ์คำตอบที่นี่... (ตอบได้อีก ${guessesLeft} ครั้ง)`
+								: 'ตอบครบแล้ว — เปิดช่องเพื่อจบตา'}
 						autocomplete="off"
 						autocorrect="off"
 						spellcheck={false}
@@ -410,7 +582,7 @@
 					<button
 						type="button"
 						onclick={handleSubmit}
-						disabled={!isMyTurn}
+						disabled={!canGuess}
 						class="bg-primary-500 px-5 py-3 text-sm font-semibold transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 					>
 						ส่ง

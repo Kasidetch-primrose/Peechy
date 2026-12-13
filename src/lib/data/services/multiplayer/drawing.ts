@@ -19,6 +19,7 @@ interface CreateAck {
 interface JoinAck {
 	ok: boolean;
 	message?: string;
+	selfId?: string; // the id the server knows this connection by (from its token)
 	room?: IDrawRoom;
 	players?: IDrawPlayer[];
 	strokes?: IStroke[];

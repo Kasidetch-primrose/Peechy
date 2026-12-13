@@ -2,28 +2,51 @@ export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
 export type TurnDuration = 15 | 30 | 60;
 
-export interface RoomState {
+// Room-wide rules, set by the host. Every picture in the room uses the same grid and
+// reveal budget, so scores are comparable across pictures.
+export interface RoomConfig {
+	turnDurationSec: TurnDuration;
+	gridSize: number; // n → n×n tiles
+	maxReveal: number; // always gridSize² (see maxRevealFor): a picture ends unsolved once every tile is open
+	maxImagesPerPlayer: number;
+}
+
+export interface RoomState extends RoomConfig {
 	code: string;
 	hostId: string;
-	gameId: number;
 	status: RoomStatus;
-	turnDurationSec: TurnDuration;
-	currentImageIndex: number;
+	// Image rounds started so far (1-based once the game runs).
+	roundNumber: number;
+	// The picture being played and who uploaded it ('' when none).
+	currentImageId: string;
+	currentUploaderId: string;
+	// Players who could compete for the current picture when its round began (G in the
+	// uploader score formula, see scoring.ts).
+	roundEligibleCount: number;
+	// Index in the queue of the player whose turn is running or ran last; -1 before the first
+	// turn. The queue keeps going round across pictures instead of restarting.
 	currentTurnPlayerIndex: number;
 	globalRevealedTiles: number[];
-	// Hint ids revealed so far for the current image, in reveal order. Lives
-	// on the room (not the per-player TurnState) because revealing a hint is
-	// shared: it stays visible to every player taking a turn on this image.
-	revealedHintIds: number[];
+	// Hints opened so far on the current picture (always the first N, in order). Shared:
+	// once open, every player sees it for the rest of the picture.
+	revealedHintCount: number;
 	createdAt: number;
 }
 
 export interface Player {
 	id: string;
 	name: string;
-	score: number;
+	guessScore: number;
+	uploadScore: number;
 	connected: boolean;
 	joinedAt: number;
+	// Lobby only: the player has confirmed their pictures and answers ("พร้อม"). Cleared
+	// whenever they change their pictures. The host doesn't need it — starting is their say.
+	ready?: boolean;
+	// When the player's connection dropped (refresh, flaky network). For a short grace period
+	// after that they still count as playing, so a refresh doesn't cost them their turn — or,
+	// in a 2-player game, end the picture. Unset while connected and after "leave room".
+	disconnectedAt?: number;
 }
 
 export interface TurnState {
@@ -33,19 +56,29 @@ export interface TurnState {
 	guessAttempts: 0 | 1 | 2;
 }
 
-export interface ImageHint {
-	id: number;
-	hint: string;
-	orderIndex: number;
+export type PoolImageStatus = 'pending' | 'playing' | 'done';
+
+export interface RoundResult {
+	round: number; // which image round of the game this picture was
+	solverId: string | null;
+	revealed: number;
+	guessScore: number;
+	uploaderScore: number;
 }
 
-export interface ImageData {
-	id: number;
-	imageUrl: string;
+// A picture a player put into the room's pool. Lives in Redis only, server side: the answer
+// and hints never reach other players before the picture's round ends. A picture goes in as
+// soon as it is picked, so `answer` is '' until its uploader types one; the game cannot
+// start while a connected player's picture still has none.
+export interface PoolImage {
+	id: string;
+	uploaderId: string;
+	url: string;
 	answer: string;
-	hints: ImageHint[]; // sorted by orderIndex ascending
-	gridSize: number;
-	maxReveal: number | null;
+	hints: string[];
+	status: PoolImageStatus;
+	createdAt: number;
+	result?: RoundResult;
 }
 
 export type GuessOutcome = 'wrong' | 'close' | 'correct';

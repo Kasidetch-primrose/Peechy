@@ -1,15 +1,28 @@
 import 'dotenv/config';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
-import * as rooms from './roomManager.js';
 import * as game from './game.js';
+import * as lobby from './lobby.js';
 import * as draw from './draw.js';
-import type { Player, Stroke } from './types.js';
+import { cleanPlayerName, verifyRealtimeToken } from './auth.js';
+import type { Stroke } from './types.js';
 
 const PORT = Number(process.env.PORT ?? 4001);
-const CORS_ORIGIN = (process.env.CORS_ORIGIN ?? 'http://localhost:5173')
+// Comma-separated allowed origins. A `*` matches any run of characters except "/", so dev can
+// write e.g. http://localhost:* or http://192.168.*:* instead of chasing whatever port Vite
+// picked or the machine's current LAN address.
+const CORS_ORIGINS = (process.env.CORS_ORIGIN ?? 'http://localhost:5173')
 	.split(',')
-	.map((origin) => origin.trim());
+	.map((origin) => origin.trim())
+	.filter(Boolean);
+const CORS_PATTERNS = CORS_ORIGINS.map(
+	(origin) =>
+		new RegExp(`^${origin.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`)
+);
+function isAllowedOrigin(origin: string | undefined): boolean {
+	// No Origin header = not a browser page (curl, server-to-server); tokens still apply.
+	return !origin || CORS_PATTERNS.some((pattern) => pattern.test(origin));
+}
 
 // Private endpoint for the web app: redeem a publish ticket (one time) and get
 // the frozen snapshot of the room. Guarded by a shared secret; everything else
@@ -37,91 +50,114 @@ const httpServer = createServer((req, res) => {
 	res.end(JSON.stringify(snapshot));
 });
 const io = new Server(httpServer, {
-	cors: { origin: CORS_ORIGIN }
+	cors: { origin: (origin, callback) => callback(null, isAllowedOrigin(origin)) }
 });
 
 function err(socket: import('socket.io').Socket, code: string | undefined, message: string) {
 	socket.emit('room:error', { code, message });
 }
 
+// Who a socket is comes only from the token the web app signed (POST /api/realtime/token);
+// anything else in the handshake is display text.
+io.use((socket, next) => {
+	const identity = verifyRealtimeToken(socket.handshake.auth?.token);
+	if (!identity) return next(new Error('unauthorized'));
+	socket.data.playerId = identity.playerId;
+	socket.data.playerName = cleanPlayerName(socket.handshake.auth?.playerName);
+	next();
+});
+
+type AckFn = ((res: unknown) => void) | undefined;
+const reply = (callback: unknown, res: unknown) => {
+	if (typeof callback === 'function') (callback as (r: unknown) => void)(res);
+};
+
 io.on('connection', (socket) => {
-	const playerId = String(socket.handshake.auth.playerId ?? '');
-	const playerName = String(socket.handshake.auth.playerName ?? 'Player');
-	if (!playerId) {
-		socket.disconnect(true);
-		return;
-	}
+	const playerId: string = socket.data.playerId;
+	const playerName: string = socket.data.playerName;
 	// Personal room so the server can privately target this player (e.g. their
-	// own guess text) without leaking it to the rest of the room.
+	// own pictures in the pool) without leaking it to the rest of the room.
 	socket.join(`player:${playerId}`);
 
-	socket.on('room:create', async ({ gameId, turnDurationSec }, callback) => {
+	// Only sockets that actually joined a guess-game room may act on it.
+	const inGameRoom = (code: unknown): code is string =>
+		typeof code === 'string' && /^\d{5}$/.test(code) && socket.rooms.has(code);
+
+	// ── Guess game (pool mode) ───────────────────────────────────────────
+	socket.on('room:create', async (payload, callback: AckFn) => {
 		try {
-			let code = rooms.generateRoomCode();
-			while (await rooms.roomExists(code)) code = rooms.generateRoomCode();
-
-			await rooms.createRoom({ code, hostId: playerId, gameId, turnDurationSec });
-			const player: Player = {
-				id: playerId,
-				name: playerName,
-				score: 0,
-				connected: true,
-				joinedAt: Date.now()
-			};
-			await rooms.addPlayer(code, player);
-
-			socket.join(code);
-			callback?.({ ok: true, code });
+			const res = await lobby.createRoom(playerId, playerName, payload?.config);
+			if (res.ok) socket.join(res.code as string);
+			reply(callback, { ...res, selfId: playerId });
 		} catch (e) {
-			callback?.({ ok: false, message: (e as Error).message });
+			reply(callback, { ok: false, message: (e as Error).message });
 		}
 	});
 
-	socket.on('room:join', async ({ code }, callback) => {
+	socket.on('room:join', async (payload, callback: AckFn) => {
 		try {
-			const room = await rooms.getRoom(code);
-			if (!room) return callback?.({ ok: false, message: 'ไม่พบห้องนี้' });
-			if (room.status !== 'lobby')
-				return callback?.({ ok: false, message: 'เกมเริ่มไปแล้ว ไม่สามารถเข้าร่วมได้' });
-
-			const existing = await rooms.getPlayer(code, playerId);
-			const player: Player = existing
-				? { ...existing, connected: true }
-				: { id: playerId, name: playerName, score: 0, connected: true, joinedAt: Date.now() };
-			await rooms.addPlayer(code, player);
-
-			socket.join(code);
-			const players = await rooms.getAllPlayers(code);
-			io.to(code).emit('room:playerJoined', { player });
-			callback?.({ ok: true, room, players });
+			const code = String(payload?.code ?? '').trim();
+			if (!/^\d{5}$/.test(code)) return reply(callback, { ok: false, message: 'ไม่พบห้องนี้' });
+			const res = await lobby.joinRoom(io, code, playerId, playerName);
+			if (res.ok) socket.join(code);
+			reply(callback, res);
 		} catch (e) {
-			callback?.({ ok: false, message: (e as Error).message });
+			reply(callback, { ok: false, message: (e as Error).message });
 		}
 	});
 
-	socket.on('room:leave', async ({ code }) => {
-		await rooms.removePlayer(code, playerId);
+	socket.on('room:leave', async (payload) => {
+		const code = payload?.code;
+		if (!inGameRoom(code)) return;
 		socket.leave(code);
-		io.to(code).emit('room:playerLeft', { playerId });
+		await game.leaveRoom(io, code, playerId);
 	});
 
-	socket.on('room:start', async ({ code }) => {
-		const room = await rooms.getRoom(code);
-		if (!room) return err(socket, code, 'ไม่พบห้องนี้');
-		if (room.hostId !== playerId) return err(socket, code, 'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มเกมได้');
-		await game.startGame(io, code);
+	socket.on('room:updateConfig', async (payload, callback: AckFn) => {
+		if (!inGameRoom(payload?.code)) return reply(callback, { ok: false, message: 'ไม่พบห้องนี้' });
+		reply(callback, await lobby.updateConfig(io, payload.code, playerId, payload?.config).catch(failed));
 	});
 
-	socket.on('turn:revealTile', async ({ code, tileIndex }) => {
-		await game.revealTile(io, code, playerId, tileIndex);
+	socket.on('room:start', async (payload) => {
+		const code = payload?.code;
+		if (!inGameRoom(code)) return err(socket, code, 'ไม่พบห้องนี้');
+		const problem = await game.startGame(io, code, playerId).catch((e) => (e as Error).message);
+		if (problem) err(socket, code, problem);
 	});
 
-	socket.on('turn:submitGuess', async ({ code, guess }) => {
-		await game.submitGuess(io, code, playerId, guess);
+	socket.on('room:ready', async (payload, callback: AckFn) => {
+		if (!inGameRoom(payload?.code)) return reply(callback, { ok: false, message: 'ไม่พบห้องนี้' });
+		reply(callback, await lobby.setReady(io, payload.code, playerId, payload?.ready).catch(failed));
 	});
 
-	socket.on('turn:useHint', async ({ code }) => {
-		await game.useHint(io, code, playerId);
+	socket.on('pool:add', async (payload, callback: AckFn) => {
+		if (!inGameRoom(payload?.code)) return reply(callback, { ok: false, message: 'ไม่พบห้องนี้' });
+		reply(callback, await lobby.addImage(io, payload.code, playerId, payload).catch(failed));
+	});
+
+	socket.on('pool:update', async (payload, callback: AckFn) => {
+		if (!inGameRoom(payload?.code)) return reply(callback, { ok: false, message: 'ไม่พบห้องนี้' });
+		reply(callback, await lobby.updateImage(io, payload.code, playerId, payload).catch(failed));
+	});
+
+	socket.on('pool:remove', async (payload, callback: AckFn) => {
+		if (!inGameRoom(payload?.code)) return reply(callback, { ok: false, message: 'ไม่พบห้องนี้' });
+		reply(callback, await lobby.removeImage(io, payload.code, playerId, payload?.imageId).catch(failed));
+	});
+
+	socket.on('turn:revealTile', async (payload) => {
+		if (!inGameRoom(payload?.code)) return;
+		await game.revealTile(io, payload.code, playerId, payload?.tileIndex);
+	});
+
+	socket.on('turn:submitGuess', async (payload) => {
+		if (!inGameRoom(payload?.code)) return;
+		await game.submitGuess(io, payload.code, playerId, payload?.guess);
+	});
+
+	socket.on('turn:useHint', async (payload) => {
+		if (!inGameRoom(payload?.code)) return;
+		await game.useHint(io, payload.code, playerId);
 	});
 
 	// ── Draw Together ────────────────────────────────────────────────────
@@ -129,7 +165,7 @@ io.on('connection', (socket) => {
 		try {
 			const { code } = await draw.createRoom(playerId, payload?.ratio);
 			socket.join(`draw:${code}`);
-			callback?.({ ok: true, code });
+			callback?.({ ok: true, code, selfId: playerId });
 		} catch (e) {
 			callback?.({ ok: false, message: (e as Error).message });
 		}
@@ -146,6 +182,7 @@ io.on('connection', (socket) => {
 			if (player) io.to(`draw:${code}`).emit('draw:room:playerJoined', { player });
 			callback?.({
 				ok: true,
+				selfId: playerId,
 				room: result.room,
 				players: result.players,
 				strokes: result.strokes,
@@ -344,6 +381,9 @@ io.on('connection', (socket) => {
 			if (room.startsWith('draw:')) {
 				await draw.handleDisconnect(io, room.slice('draw:'.length), playerId);
 			} else {
+				// Another tab of the same player is still in the room: they haven't left.
+				const others = await io.in(room).fetchSockets();
+				if (others.some((s) => s.id !== socket.id && s.data.playerId === playerId)) continue;
 				await game.handleDisconnect(io, room, playerId);
 			}
 		}
@@ -358,6 +398,11 @@ setInterval(() => {
 		if (occupants && occupants.size > 0) io.to(`draw:${code}`).emit('draw:sync', draw.syncSnapshot(code));
 	}
 }, 8_000);
+
+function failed(e: unknown) {
+	console.error('[realtime]', e);
+	return { ok: false, message: 'เกิดข้อผิดพลาด ลองอีกครั้ง' };
+}
 
 httpServer.listen(PORT, () => {
 	console.log(`[peechy-realtime] listening on :${PORT}`);

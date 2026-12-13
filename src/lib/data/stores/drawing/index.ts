@@ -97,6 +97,7 @@ export async function joinRoom(code: string): Promise<boolean> {
 	}
 	drawingStore.update((s) => ({
 		...s,
+		selfId: res.selfId ?? s.selfId,
 		room: res.room!,
 		players: res.players ?? [],
 		initialStrokes: res.strokes ?? [],
