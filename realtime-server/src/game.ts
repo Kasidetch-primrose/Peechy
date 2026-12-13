@@ -7,7 +7,7 @@ import { hasAnswer, pickNextImage } from './imagePool.js';
 import { nextEligibleIndex } from './turnOrder.js';
 import { withRoomLock } from './roomLock.js';
 import { ownImage, poolCounts, poolMissing, poolSummary, publicImage, roundSummaries, scoresOf } from './view.js';
-import type { Player, PoolImage, RoomState } from './types.js';
+import type { Player, PoolImage, RoomState, TurnState } from './types.js';
 
 // Pool mode: players put their own pictures into the room's pool. Each picture is one image
 // round that everyone plays in turn — except its uploader, who already knows the answer —
@@ -21,6 +21,8 @@ import type { Player, PoolImage, RoomState } from './types.js';
 const REVEAL_ANSWER_SEC = 5;
 const PREPARE_BREAK_SEC = 3;
 const MAX_GUESS_LENGTH = 100;
+// How long a dropped player keeps their place (see Player.disconnectedAt).
+const RECONNECT_GRACE_SEC = 15;
 
 const roomTimers = new Map<string, { handle: NodeJS.Timeout; token: symbol }>();
 
@@ -68,9 +70,31 @@ function playerMap(players: Player[]) {
 	return new Map(players.map((p) => [p.id, p]));
 }
 
+/** Connected, or dropped less than RECONNECT_GRACE_SEC ago (probably refreshing). */
+function isAround(player: Player | undefined, now = Date.now()): boolean {
+	if (!player) return false;
+	if (player.connected) return true;
+	return player.disconnectedAt !== undefined && now - player.disconnectedAt < RECONNECT_GRACE_SEC * 1000;
+}
+
 /** May `playerId` take a turn on a picture uploaded by `uploaderId`? */
 function eligibleFor(uploaderId: string, players: Map<string, Player>) {
-	return (playerId: string) => playerId !== uploaderId && players.get(playerId)?.connected === true;
+	return (playerId: string) => playerId !== uploaderId && isAround(players.get(playerId));
+}
+
+/**
+ * (Re)arms the current turn's clock. A connected player gets whatever is left of the turn; a
+ * dropped one only until their grace period runs out, so the room never waits on someone
+ * who is really gone.
+ */
+async function armTurnTimer(io: Server, code: string, room: RoomState, turn: TurnState): Promise<void> {
+	const now = Date.now();
+	let endsAt = turn.startedAt + room.turnDurationSec * 1000;
+	const player = await rooms.getPlayer(code, turn.playerId);
+	if (player && !player.connected) {
+		endsAt = Math.min(endsAt, (player.disconnectedAt ?? now) + RECONNECT_GRACE_SEC * 1000);
+	}
+	schedule(code, Math.max(0, endsAt - now) / 1000, () => handleTurnTimeout(io, code));
 }
 
 function totalTiles(room: RoomState) {
@@ -177,7 +201,12 @@ async function beginNextImage(io: Server, code: string): Promise<void> {
 	schedule(code, PREPARE_BREAK_SEC, () => startTurn(io, code));
 }
 
-async function startTurn(io: Server, code: string): Promise<void> {
+/** Why a turn ended: the clock ran out, or the player used their tile and both guesses. */
+type TurnEndReason = 'timeout' | 'done';
+
+// `again`: this turn follows straight on from the same player's last one (no break), and why
+// that one ended — clients show a short notice since there is no "next player" banner.
+async function startTurn(io: Server, code: string, again?: TurnEndReason): Promise<void> {
 	const room = await rooms.getRoom(code);
 	if (!room || room.status !== 'playing' || !room.currentImageId) return;
 	const image = await rooms.getImage(code, room.currentImageId);
@@ -194,11 +223,17 @@ async function startTurn(io: Server, code: string): Promise<void> {
 
 	const playerId = queue[index];
 	const startedAt = Date.now();
-	await rooms.setTurn(code, { playerId, startedAt, tileOpened: false, guessAttempts: 0 });
+	const turn: TurnState = { playerId, startedAt, tileOpened: false, guessAttempts: 0 };
+	await rooms.setTurn(code, turn);
 	await rooms.updateRoom(code, { currentTurnPlayerIndex: index });
 
-	io.to(code).emit('turn:started', { playerId, turnDurationSec: room.turnDurationSec, startedAt });
-	schedule(code, room.turnDurationSec, () => handleTurnTimeout(io, code));
+	io.to(code).emit('turn:started', {
+		playerId,
+		turnDurationSec: room.turnDurationSec,
+		startedAt,
+		...(again ? { again } : {})
+	});
+	await armTurnTimer(io, code, room, turn);
 }
 
 // ── Turn actions ────────────────────────────────────────────────────────────
@@ -233,7 +268,7 @@ export function revealTile(io: Server, code: string, playerId: string, tileIndex
 
 		const updated = { ...turn, tileOpened: true };
 		await rooms.setTurn(code, updated);
-		if (updated.guessAttempts >= 2) await endTurnAndAdvance(io, code);
+		if (updated.guessAttempts >= 2) await endTurnAndAdvance(io, code, 'done');
 	});
 }
 
@@ -254,7 +289,7 @@ export function submitGuess(io: Server, code: string, playerId: string, guess: u
 			await endRound(io, code, playerId);
 			return;
 		}
-		if (updated.guessAttempts >= 2 && updated.tileOpened) await endTurnAndAdvance(io, code);
+		if (updated.guessAttempts >= 2 && updated.tileOpened) await endTurnAndAdvance(io, code, 'done');
 	});
 }
 
@@ -287,7 +322,7 @@ export function useHint(io: Server, code: string, playerId: string): Promise<voi
 	});
 }
 
-// Opens one tile. Returns true when that used up the room's reveal budget (round over).
+// Opens one tile. Returns true when that was the last hidden tile (round over).
 async function applyTileReveal(
 	io: Server,
 	code: string,
@@ -301,8 +336,8 @@ async function applyTileReveal(
 	await rooms.updateRoom(code, { globalRevealedTiles: tiles });
 	io.to(code).emit(forced ? 'turn:forceReveal' : 'tile:revealed', { tileIndex, revealedBy });
 
-	if (tiles.length >= Math.min(room.maxReveal, totalTiles(room))) {
-		// Nobody solved it within the reveal budget: show the answer, no points.
+	if (tiles.length >= totalTiles(room)) {
+		// Every tile is open and nobody solved it: show the answer, no points.
 		await endRound(io, code, null);
 		return true;
 	}
@@ -329,11 +364,14 @@ async function handleTurnTimeout(io: Server, code: string): Promise<void> {
 		}
 	}
 
-	await endTurnAndAdvance(io, code);
+	await endTurnAndAdvance(io, code, 'timeout');
 }
 
 // Same picture, next player (skipping the uploader and anyone offline), after a short break.
-async function endTurnAndAdvance(io: Server, code: string): Promise<void> {
+// When the turn comes straight back to the same player (they are the only one who may guess
+// this picture: a 2-player game, or everyone else dropped), there is nobody to hand over to,
+// so their next turn starts at once — no break, no "next player" banner.
+async function endTurnAndAdvance(io: Server, code: string, reason: TurnEndReason): Promise<void> {
 	const room = await rooms.getRoom(code);
 	if (!room || room.status !== 'playing') return;
 	await rooms.clearTurn(code);
@@ -343,6 +381,10 @@ async function endTurnAndAdvance(io: Server, code: string): Promise<void> {
 	const index = nextEligibleIndex(queue, room.currentTurnPlayerIndex, eligibleFor(room.currentUploaderId, players));
 	if (index === null) {
 		await endRound(io, code, null);
+		return;
+	}
+	if (index === room.currentTurnPlayerIndex) {
+		await startTurn(io, code, reason);
 		return;
 	}
 
@@ -439,10 +481,15 @@ async function finishGame(io: Server, code: string): Promise<void> {
 
 // ── Connection changes ─────────────────────────────────────────────────────
 
-async function markDisconnected(io: Server, code: string, playerId: string): Promise<void> {
+// `left`: pressed "leave room" (gone for good) rather than lost the connection (maybe back soon).
+async function markDisconnected(io: Server, code: string, playerId: string, left: boolean): Promise<void> {
 	const player = await rooms.getPlayer(code, playerId);
 	if (!player) return;
-	await rooms.setPlayer(code, { ...player, connected: false });
+	await rooms.setPlayer(code, {
+		...player,
+		connected: false,
+		disconnectedAt: left ? undefined : Date.now()
+	});
 
 	const room = await rooms.getRoom(code);
 	if (!room) return;
@@ -458,15 +505,30 @@ async function markDisconnected(io: Server, code: string, playerId: string): Pro
 	io.to(code).emit('room:playerLeft', { playerId });
 
 	if (room.status === 'playing') {
-		// Their turn ends now rather than making everyone wait out the clock.
 		const turn = await rooms.getTurn(code);
-		if (turn?.playerId === playerId) await handleTurnTimeout(io, code);
+		if (turn?.playerId === playerId) {
+			// Left for good: their turn ends now rather than making everyone wait out the clock.
+			// Dropped: the turn waits up to the grace period for them to come back.
+			if (left) await handleTurnTimeout(io, code);
+			else await armTurnTimer(io, code, room, turn);
+		}
 	}
 }
 
 /** The player's last connection to the room went away (refresh, closed tab, network). */
 export function handleDisconnect(io: Server, code: string, playerId: string): Promise<void> {
-	return run(code, () => markDisconnected(io, code, playerId));
+	return run(code, () => markDisconnected(io, code, playerId, false));
+}
+
+/**
+ * A dropped player is back (caller holds the room lock and has marked them connected). If it
+ * is still their turn, give them back the rest of it instead of the grace-period cut-off.
+ */
+export async function resumeAfterReconnect(io: Server, code: string, playerId: string): Promise<void> {
+	const room = await rooms.getRoom(code);
+	if (!room || room.status !== 'playing') return;
+	const turn = await rooms.getTurn(code);
+	if (turn?.playerId === playerId) await armTurnTimer(io, code, room, turn);
 }
 
 /**
@@ -478,7 +540,7 @@ export function leaveRoom(io: Server, code: string, playerId: string): Promise<v
 		const room = await rooms.getRoom(code);
 		if (!room) return;
 		if (room.status !== 'lobby') {
-			await markDisconnected(io, code, playerId);
+			await markDisconnected(io, code, playerId, true);
 			return;
 		}
 
@@ -525,7 +587,14 @@ export async function snapshotFor(code: string, playerId: string) {
 				revealedHints: image.hints
 					.slice(0, room.revealedHintCount)
 					.map((hint, i) => ({ id: i, hint, orderIndex: i })),
-				turn: turn ? { playerId: turn.playerId, startedAt: turn.startedAt } : null,
+				turn: turn
+					? {
+							playerId: turn.playerId,
+							startedAt: turn.startedAt,
+							tileOpened: turn.tileOpened,
+							guessAttempts: turn.guessAttempts
+						}
+					: null,
 				revealedAnswer: done ? image.answer : null
 			};
 		}

@@ -4,15 +4,19 @@ export const GRID_SIZES = [3, 4, 5, 6] as const;
 export const TURN_DURATIONS: readonly TurnDuration[] = [15, 30, 60];
 export const MAX_IMAGES_PER_PLAYER_LIMIT = 10;
 
-/** ~60% of the board: e.g. 15 of 25 tiles on 5×5. */
-export function defaultMaxReveal(gridSize: number): number {
-	return Math.round(gridSize * gridSize * 0.6);
+/**
+ * Tiles that may be opened on a picture: the whole board. There is no separate reveal budget
+ * any more — a picture only ends unsolved once every tile is open. Kept as a field so the
+ * client's "เปิดแล้ว x/y ช่อง" and the stored results still have it.
+ */
+export function maxRevealFor(gridSize: number): number {
+	return gridSize * gridSize;
 }
 
 export const DEFAULT_CONFIG: RoomConfig = {
 	turnDurationSec: 30,
 	gridSize: 5,
-	maxReveal: defaultMaxReveal(5),
+	maxReveal: maxRevealFor(5),
 	maxImagesPerPlayer: 3
 };
 
@@ -22,8 +26,8 @@ function int(value: unknown): number | null {
 
 /**
  * Applies a (partial) config from the client on top of `base`. Unknown or out-of-range values
- * are rejected rather than silently fixed, except maxReveal, which is clamped to the grid when
- * only the grid changed (a smaller grid must not keep a budget bigger than itself).
+ * are rejected rather than silently fixed. maxReveal is not settable: it always follows the grid
+ * (a maxReveal sent by an older client is ignored).
  */
 export function applyConfig(
 	base: RoomConfig,
@@ -45,21 +49,9 @@ export function applyConfig(
 		if (value === null || !(GRID_SIZES as readonly number[]).includes(value)) {
 			return { error: 'ขนาดตารางไม่ถูกต้อง' };
 		}
-		if (value !== config.gridSize && patch.maxReveal === undefined) {
-			config.maxReveal = defaultMaxReveal(value);
-		}
 		config.gridSize = value;
 	}
-
-	const total = config.gridSize * config.gridSize;
-	if (patch.maxReveal !== undefined) {
-		const value = int(patch.maxReveal);
-		if (value === null || value < 1 || value > total - 1) {
-			return { error: `จำนวนช่องที่เปิดได้ต้องอยู่ระหว่าง 1 ถึง ${total - 1}` };
-		}
-		config.maxReveal = value;
-	}
-	config.maxReveal = Math.min(config.maxReveal, total - 1);
+	config.maxReveal = maxRevealFor(config.gridSize);
 
 	if (patch.maxImagesPerPlayer !== undefined) {
 		const value = int(patch.maxImagesPerPlayer);

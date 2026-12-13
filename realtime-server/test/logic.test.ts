@@ -132,15 +132,16 @@ test('config: valid patches apply, bad values are refused', () => {
 	const result = applyConfig(DEFAULT_CONFIG, { gridSize: 4 });
 	assert.ok('config' in result);
 	assert.equal(result.config.gridSize, 4);
-	assert.equal(result.config.maxReveal, 10); // reset to ~60% of 16
+	assert.equal(result.config.maxReveal, 16); // the whole 4×4 board
 
-	assert.ok('error' in applyConfig(DEFAULT_CONFIG, { maxReveal: 25 })); // whole board
+	assert.equal(DEFAULT_CONFIG.maxReveal, 25);
 	assert.ok('error' in applyConfig(DEFAULT_CONFIG, { gridSize: 7 }));
 	assert.ok('error' in applyConfig(DEFAULT_CONFIG, { turnDurationSec: 20 }));
 	assert.ok('error' in applyConfig(DEFAULT_CONFIG, { maxImagesPerPlayer: 0 }));
 
-	const both = applyConfig(DEFAULT_CONFIG, { gridSize: 3, maxReveal: 8 });
-	assert.ok('config' in both && both.config.maxReveal === 8);
+	// maxReveal from a client is ignored: it always follows the grid.
+	const both = applyConfig(DEFAULT_CONFIG, { gridSize: 3, maxReveal: 5 });
+	assert.ok('config' in both && both.config.maxReveal === 9);
 });
 
 // ── Room lock ────────────────────────────────────────────────────────────────

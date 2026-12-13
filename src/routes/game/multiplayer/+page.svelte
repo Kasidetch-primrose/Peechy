@@ -7,7 +7,7 @@
 	import RoomConfigForm from '$lib/components/multiplayer/RoomConfigForm.svelte';
 	import type { IRoomConfig } from '$lib/data/interface/multiplayer';
 
-	let config = $state<IRoomConfig>({ turnDurationSec: 30, gridSize: 5, maxReveal: 15, maxImagesPerPlayer: 3 });
+	let config = $state<IRoomConfig>({ turnDurationSec: 30, gridSize: 5, maxReveal: 25, maxImagesPerPlayer: 3 });
 	let joinCode = $state('');
 	let creating = $state(false);
 	let error = $state('');

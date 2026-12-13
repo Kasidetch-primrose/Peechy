@@ -1,7 +1,7 @@
 import type { Server } from 'socket.io';
 import { randomUUID } from 'node:crypto';
 import * as rooms from './roomManager.js';
-import { lockRoom, snapshotFor } from './game.js';
+import { lockRoom, resumeAfterReconnect, snapshotFor } from './game.js';
 import { applyConfig, DEFAULT_CONFIG } from './roomConfig.js';
 import { cleanImageText, hasAnswer, isAllowedImageUrl, MAX_IMAGES_PER_ROOM } from './imagePool.js';
 import { ownImage, poolCounts, poolSummary } from './view.js';
@@ -59,9 +59,12 @@ export function joinRoom(io: Server, code: string, playerId: string, playerName:
 		}
 
 		// A returning player keeps their name for the rest of the game.
-		const player = existing ? { ...existing, connected: true } : newPlayer(playerId, playerName);
+		const player = existing
+			? { ...existing, connected: true, disconnectedAt: undefined }
+			: newPlayer(playerId, playerName);
 		await rooms.setPlayer(code, player);
 		io.to(code).emit('room:playerJoined', { player });
+		if (existing) await resumeAfterReconnect(io, code, playerId);
 
 		return { ok: true, selfId: playerId, snapshot: await snapshotFor(code, playerId) };
 	});

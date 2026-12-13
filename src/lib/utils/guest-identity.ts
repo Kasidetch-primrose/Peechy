@@ -44,7 +44,10 @@ export async function getGuestId(): Promise<string> {
 	return (await fetchRealtimeIdentity()).playerId;
 }
 
-/** Last nickname a guest typed — used only to prefill the prompt, never to skip it. */
+/**
+ * Last nickname a guest typed — prefills the prompt. The lobby skips the prompt with it only
+ * when the same tab refreshes inside the room it already joined.
+ */
 export function getSavedGuestName(): string {
 	if (typeof localStorage === 'undefined') return '';
 	return localStorage.getItem(GUEST_NAME_KEY) ?? '';

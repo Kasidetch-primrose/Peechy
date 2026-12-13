@@ -16,11 +16,11 @@
 	const durations: TurnDuration[] = [15, 30, 60];
 	const grids = [3, 4, 5, 6];
 
-	// No setting for the reveal limit: it follows the grid, ~60% of the tiles (the server's
-	// defaultMaxReveal), and players see it during play as "เปิดแล้ว x/y ช่อง".
+	// No reveal limit to set: every tile of the grid may be opened (the server's maxRevealFor),
+	// and players see it during play as "เปิดแล้ว x/y ช่อง".
 	function setGrid(size: number) {
 		if (size === config.gridSize) return;
-		onChange({ gridSize: size, maxReveal: Math.round(size * size * 0.6) });
+		onChange({ gridSize: size, maxReveal: size * size });
 	}
 
 	function setMaxImages(value: number) {

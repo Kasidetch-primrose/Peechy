@@ -26,7 +26,7 @@
 		resolveImageSource,
 		setReady
 	} from '$lib/data/stores/multiplayer';
-	import { getGuestId, saveGuestName } from '$lib/utils/guest-identity';
+	import { getGuestId, getSavedGuestName, saveGuestName } from '$lib/utils/guest-identity';
 	import GuestNameModal from '$lib/components/GuestNameModal.svelte';
 	import RoomConfigForm from '$lib/components/multiplayer/RoomConfigForm.svelte';
 	import PoolImageCard from '$lib/components/multiplayer/PoolImageCard.svelte';
@@ -342,13 +342,25 @@
 			return;
 		}
 
-		// Guests always get prompted for a nickname when landing here fresh
+		// A guest who refreshed this tab while in this room goes straight back in: the server
+		// only holds their place (and their turn) for a few seconds.
+		const savedName = getSavedGuestName();
+		if (savedName && sessionStorage.getItem(GUEST_ROOM_KEY) === code) {
+			void handleGuestConfirm(savedName);
+			return;
+		}
+
+		// Otherwise guests get prompted for a nickname when landing here fresh
 		// (e.g. opening a shared invite link directly).
 		showGuestModal = true;
 	});
 
+	// Per tab: the room this tab's guest joined, so a refresh can skip the nickname prompt.
+	const GUEST_ROOM_KEY = 'peechy_guest_room';
+
 	async function handleGuestConfirm(name: string) {
 		saveGuestName(name);
+		sessionStorage.setItem(GUEST_ROOM_KEY, code);
 		showGuestModal = false;
 		joinedCode = code;
 		try {

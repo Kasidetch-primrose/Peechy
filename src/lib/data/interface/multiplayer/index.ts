@@ -7,7 +7,7 @@ export type GuessOutcome = 'wrong' | 'close' | 'correct';
 export interface IRoomConfig {
 	turnDurationSec: TurnDuration;
 	gridSize: number; // n → n×n tiles, same for every picture in the room
-	maxReveal: number; // a picture ends unsolved once this many tiles are open
+	maxReveal: number; // always gridSize²: a picture ends unsolved once every tile is open
 	maxImagesPerPlayer: number;
 }
 
@@ -109,7 +109,7 @@ export interface IRoomSnapshot {
 		image: IPublicImage;
 		revealedTiles: number[];
 		revealedHints: IRevealedHint[];
-		turn: { playerId: string; startedAt: number } | null;
+		turn: { playerId: string; startedAt: number; tileOpened?: boolean; guessAttempts?: number } | null;
 		revealedAnswer: string | null;
 	} | null;
 	rounds: IRoundSummary[];

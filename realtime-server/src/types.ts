@@ -7,7 +7,7 @@ export type TurnDuration = 15 | 30 | 60;
 export interface RoomConfig {
 	turnDurationSec: TurnDuration;
 	gridSize: number; // n → n×n tiles
-	maxReveal: number; // the image round ends unsolved once this many tiles are open (< n²)
+	maxReveal: number; // always gridSize² (see maxRevealFor): a picture ends unsolved once every tile is open
 	maxImagesPerPlayer: number;
 }
 
@@ -43,6 +43,10 @@ export interface Player {
 	// Lobby only: the player has confirmed their pictures and answers ("พร้อม"). Cleared
 	// whenever they change their pictures. The host doesn't need it — starting is their say.
 	ready?: boolean;
+	// When the player's connection dropped (refresh, flaky network). For a short grace period
+	// after that they still count as playing, so a refresh doesn't cost them their turn — or,
+	// in a 2-player game, end the picture. Unset while connected and after "leave room".
+	disconnectedAt?: number;
 }
 
 export interface TurnState {

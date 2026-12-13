@@ -37,6 +37,13 @@ interface MultiplayerState {
 	currentTurnPlayerId: string | null;
 	turnDurationSec: TurnDuration;
 	turnStartedAt: number | null;
+	// The player whose turn it is already opened their one tile for this turn (only guesses left).
+	turnTileOpened: boolean;
+	// Guesses the current turn's player has made this turn (out of MAX_GUESSES_PER_TURN).
+	turnGuessAttempts: number;
+	// Set when this turn follows straight on from the same player's previous one (no break):
+	// why that one ended, so the page can say so.
+	turnAgain: 'timeout' | 'done' | null;
 
 	bubbles: IGuessBubble[]; // recent guesses, auto-expire from UI after a few seconds
 	revealedHints: IRevealedHint[]; // hints opened so far for the current image, shared by everyone
@@ -70,6 +77,9 @@ const initial: MultiplayerState = {
 	currentTurnPlayerId: null,
 	turnDurationSec: 30,
 	turnStartedAt: null,
+	turnTileOpened: false,
+	turnGuessAttempts: 0,
+	turnAgain: null,
 	bubbles: [],
 	revealedHints: [],
 	revealedAnswer: null,
@@ -82,6 +92,9 @@ const initial: MultiplayerState = {
 	winnerId: null,
 	rounds: []
 };
+
+/** Guesses allowed per turn (matches the realtime server's turn rule). */
+export const MAX_GUESSES_PER_TURN = 2;
 
 export const multiplayerStore = writable<MultiplayerState>({ ...initial });
 
@@ -116,6 +129,8 @@ function applySnapshot(snapshot: IRoomSnapshot, selfId: string | undefined) {
 		revealedHints: current?.revealedHints ?? [],
 		currentTurnPlayerId: current?.turn?.playerId ?? null,
 		turnStartedAt: current?.turn?.startedAt ?? null,
+		turnTileOpened: current?.turn?.tileOpened ?? false,
+		turnGuessAttempts: current?.turn?.guessAttempts ?? 0,
 		revealedAnswer: current?.revealedAnswer ?? null,
 		roundPhase: current?.revealedAnswer ? 'answer' : 'none',
 		roundBreakStartedAt: null,
@@ -345,17 +360,22 @@ function _bindEvents() {
 		({
 			playerId,
 			turnDurationSec,
-			startedAt
+			startedAt,
+			again
 		}: {
 			playerId: string;
 			turnDurationSec: TurnDuration;
 			startedAt: number;
+			again?: 'timeout' | 'done';
 		}) => {
 			multiplayerStore.update((s) => ({
 				...s,
 				currentTurnPlayerId: playerId,
 				turnDurationSec,
 				turnStartedAt: startedAt,
+				turnTileOpened: false,
+				turnGuessAttempts: 0,
+				turnAgain: again ?? null,
 				revealedAnswer: null,
 				roundPhase: 'none',
 				roundBreakStartedAt: null,
@@ -364,10 +384,12 @@ function _bindEvents() {
 		}
 	);
 
-	const addTile = ({ tileIndex }: { tileIndex: number }) => {
-		multiplayerStore.update((s) =>
-			s.revealedTiles.includes(tileIndex) ? s : { ...s, revealedTiles: [...s.revealedTiles, tileIndex] }
-		);
+	const addTile = ({ tileIndex, revealedBy }: { tileIndex: number; revealedBy?: string }) => {
+		multiplayerStore.update((s) => ({
+			...s,
+			revealedTiles: s.revealedTiles.includes(tileIndex) ? s.revealedTiles : [...s.revealedTiles, tileIndex],
+			turnTileOpened: s.turnTileOpened || (!!revealedBy && revealedBy === s.currentTurnPlayerId)
+		}));
 	};
 	socket.on('tile:revealed', addTile);
 	socket.on('turn:forceReveal', addTile);
@@ -384,7 +406,12 @@ function _bindEvents() {
 			result: IGuessBubble['result'];
 		}) => {
 			const bubble: IGuessBubble = { playerId, result, guessText };
-			multiplayerStore.update((s) => ({ ...s, bubbles: [...s.bubbles, bubble] }));
+			multiplayerStore.update((s) => ({
+				...s,
+				bubbles: [...s.bubbles, bubble],
+				turnGuessAttempts:
+					playerId === s.currentTurnPlayerId ? s.turnGuessAttempts + 1 : s.turnGuessAttempts
+			}));
 			// Fade the bubble out of the UI after 3s.
 			setTimeout(() => {
 				multiplayerStore.update((s) => ({ ...s, bubbles: s.bubbles.filter((b) => b !== bubble) }));
