@@ -14,70 +14,85 @@ Users can create games, set hints, publish, and browse other games.
 | Language | TypeScript 5 strict mode |
 | Styling | Tailwind CSS 4 |
 | Database | PostgreSQL via Drizzle ORM |
-| Cache | Redis (ioredis) — OTP & refresh token storage |
-| Auth | JWT (HS256) — 24h access token / 90d refresh token + bcrypt (12 rounds) |
+| Cache | Redis (ioredis) — OTP & refresh token storage; multiplayer room state (realtime-server) |
+| Auth | JWT (HS256) — 24h access token / 90d refresh token + bcrypt (12 rounds); Google & Facebook OAuth (`src/lib/server/oauth.ts`) |
 | Email | Nodemailer (Gmail SMTP) — OTP verification emails |
-| File Storage | Cloudflare R2 — image uploads (max 5 MB, PNG/JPEG/WebP) |
+| File Storage | Cloudflare R2 — image uploads (max 5 MB, PNG/JPEG/WebP/GIF), tracked in the `media` table |
+| Realtime | `realtime-server/` — separate Node + Socket.IO service (multiplayer pool mode + Draw Together) |
 | Fuzzy Match | Fuse.js (threshold 0.35) for guess checking |
-| Build | Vite 7 + Drizzle Kit migrations |
+| Build | Vite 7; schema in Drizzle, migrations 0008+ run as `scripts/migrate-00xx-*.mjs` |
 
 ## Project Structure
 
 ```
 src/
-  app.html                        # Root HTML shell
   routes/
-    +layout.svelte                # Root layout (auth store hydration)
-    layout.css                    # Global styles
-    +page.svelte                  # Home: browse/search games
-    auth/
-      login/                      # Login page
-      register/                   # Register + triggers OTP
-      otp/                        # OTP verification page
+    +page.svelte                  # Home
+    games/                        # Browse/search games
+    auth/                         # login, register, otp, oauth-callback, forget-password
     game/
-      create/                     # Multi-image game builder
+      create/                     # Multi-image game builder (uses MediaPicker)
       detail/[id]/                # Game overview + images
-      play/[id]/                  # Live gameplay
+      play/[id]/                  # Single-player gameplay
+      multiplayer/                # Create room; lobby/[code], play/[code], result/[code]
+      draw/                       # Draw Together; draw/[code]
+    artworks/                     # Published Draw Together gallery
+    profile/                      # me, [id]
+    admin/                        # Announcements + site settings
     api/
-      auth/                       # register, login, refresh, logout, verify-otp, resend-otp
-      games/                      # CRUD + paginate + like + play-count
-      images/                     # CRUD + paginate + hint sync
-      game-sessions/              # CRUD + paginate
-      upload-image/               # R2 upload endpoint
+      auth/                       # register, login, refresh, logout, verify-otp, resend-otp, oauth/*
+      games/ images/ game-sessions/
+      upload-image/               # R2 upload (+ media row for logged-in users)
+      media/                      # GET the logged-in user's picture library
+      realtime/token/             # Signs the socket token for realtime-server
+      artworks/ users/ announcements/ admin/
   lib/
-    components/
-      Navbar.svelte
-      GameCard.svelte
-      GameCardSkeleton.svelte
+    components/                   # Navbar, GameCard, MediaPicker, multiplayer/*, announcement/*, ui/* ...
     data/
-      services/                   # Client-side API callers (AuthService, GameService, ImageService, GameSessionService)
-      stores/                     # Svelte writable stores (authUserStore, gamePlayStore, gameDetailStore, gameCreateStore)
-      models/                     # TypeScript interfaces for all entities
+      interface/                  # TypeScript interfaces per domain
+      services/                   # Client-side API / socket callers
+      stores/                     # Svelte stores (see Key Stores)
     server/
-      db/
-        index.ts                  # Drizzle db instance
-        schema.ts                 # All table definitions
+      db/                         # One *Model.ts per table group, re-exported by schema.ts
+      logic/                      # Server business logic (games, images, media, game-sessions, users, ...)
       auth-service.ts             # OTP, JWT, bcrypt logic
-      logic/                      # Server business logic (games, images, sessions)
-      upload.ts                   # R2 upload handler
-      utils/
-        redis.ts
-        mailer.ts
-    styles/
-      colors.ts                   # Design token values (TS)
-      tokens.css                  # CSS variables
+      upload.ts / r2.ts           # R2 upload/delete helpers
+    styles/                       # radii, spacing, typography tokens (TS); colors are @theme in routes/layout.css
     utils/
       check-guess.ts              # Fuzzy + exact guess matching
+realtime-server/src/              # Socket.IO server: game.ts, lobby.ts, roomManager.ts (Redis), db.ts, draw.ts
+docs/                             # Specs: multiplayer-pool-spec.md, context-upload-media-multiplayer.md
 ```
 
-## Database Schema (all tables have soft-delete via `deletedAt`)
+## Database Schema
 
-- `users` — id, username (unique), email (unique), password, name, isVerified
-- `games` — id, name, description, difficulty (easy/medium/hard), isPublic, likes, playCount, thumbnailUrl, creatorId→users
-- `images` — id, gameId→games, name, imageUrl, thumbnailUrl, answer, gridSize, orderIndex, timeLimit, maxReveal
-- `imageHints` — id, imageId→images, hint, orderIndex
-- `gameSessions` — id, userId→users, gameId→games, currentImageIndex, revealedTiles (jsonb), undoStack (jsonb), score, isFinished
-- `user_game_likes` — userId + gameId (composite PK)
+Source of truth: `src/lib/server/db/*Model.ts`. Most tables use `baseColumns` (`id serial`, `createdAt`, `deletedAt` — soft delete, `null` = active).
+Full write-up of upload / media / multiplayer data: `docs/context-upload-media-multiplayer.md`.
+
+**Game types — core + 1:1 extension table**
+- `games` — core row for every game type: `type` (CHECK `IN ('reveal')`, UNIQUE `(id, type)`), name, description, creatorId→users (null = guest), creatorToken (guest owner), isPublic, likes, playCount, thumbnailUrl, thumbnailMediaId→media, thumbnailPositionX/Y, difficulty (**legacy**, synced to `reveal_games` by trigger)
+- `reveal_games` — extension for `type = 'reveal'`: gameId PK, gameType (always `'reveal'`), difficulty (source of truth). Composite FK `(game_id, game_type) → games(id, type)`
+- New game type = add it to `games_type_check` + `GameType`, then add a `<type>_games` extension table the same way
+
+**Reveal game content**
+- `reveal_images` (was `images`) — gameId→games, name, imageUrl, mediaId→media, thumbnailUrl, fit (`contain`/`cover`), answer, hint, gridSize, orderIndex, timeLimit, maxReveal
+- `reveal_image_hints` (was `image_hints`) — imageId→reveal_images, hint, orderIndex
+- Views `images` / `image_hints` are leftover compatibility views from migration 0011 — nothing uses them; never use them in new code
+- `game_sessions` — userId, gameId, currentImageIndex, revealedTiles (jsonb), undoStack (jsonb), score, isFinished
+
+**Media library**
+- `media` — uuid id, ownerId→users (null = guest), ownerToken, kind (`image`/`gif`/`video`/`youtube`), purpose (`reveal`/`game-thumbnail`/`avatar`/`artwork`/`reference`), status (`pending`/`ready`/`deleted` = state of the R2 file), storageKey, url (unique), mime, sizeBytes, width, height, sha256, originalName, posterUrl, externalId, deletedAt (= hidden from owner's library). Referenced by `reveal_images.media_id`, `games.thumbnail_media_id`, `users.avatar_media_id`, `artworks.media_id` — link files through `ensureMediaForUrl()`
+
+**Multiplayer** (written by realtime-server when a game ends; live room state is in Redis only)
+- `multiplayer_rooms` — code, gameId (null in pool mode), hostId (null = guest host), mode (`game` legacy / `pool`), gridSize, maxReveal, imageCount, finishedAt
+- `multiplayer_results` — roomId, userId, score (= guessScore + uploadScore), guessScore, uploadScore, rank (logged-in players only)
+
+**Users & other**
+- `users` — username (unique), email (unique), password, name, isVerified, isAdmin, avatarUrl, avatarCrop (jsonb), avatarMediaId
+- `user_game_likes`, `user_saved_games` — userId + gameId (composite PK)
+- `user_oauth_accounts` — userId, provider, providerUserId (unique per provider)
+- `artworks` (uuid id) + `artwork_collaborators` — published Draw Together drawings
+- `announcements` — admin site announcements; `site_settings` — key → jsonb value
 
 ## Key Stores
 
@@ -87,6 +102,8 @@ src/
 | `gamePlayStore` | Full gameplay state: tiles, guesses, score, hints, timer, status |
 | `gameDetailStore` | Game + images for detail page, `isCreatorStore` derived |
 | `gameCreateStore` | Multi-image game builder, upload slots, validation |
+| `multiplayerStore` | Multiplayer room, players, pool counts, my pool pictures, turn/round state (socket-driven) |
+| `drawing` store | Draw Together room state |
 | `registerStore` / `loginStore` / `otpStore` | Auth form states |
 
 ## Auth Flow
@@ -119,12 +136,20 @@ npm run db:studio    # Drizzle Studio UI
 ## Environment Variables Required
 
 ```
-DATABASE_URL         # PostgreSQL connection string
-REDIS_URL            # Redis connection string
-BETTER_AUTH_SECRET   # JWT signing secret
-ORIGIN               # http://localhost:5173 (dev)
-SMTP_HOST/USER/PASS  # Gmail SMTP
+# App (.env)
+DATABASE_URL           # PostgreSQL connection string
+REDIS_URL              # Redis connection string
+BETTER_AUTH_SECRET     # JWT signing secret
+ORIGIN                 # http://localhost:5173 (dev)
+SMTP_HOST/PORT/USER/PASS/FROM   # Gmail SMTP
 R2_ACCOUNT_ID/ACCESS_KEY_ID/SECRET_ACCESS_KEY/BUCKET_NAME/PUBLIC_URL
+GOOGLE_CLIENT_ID/SECRET, FACEBOOK_CLIENT_ID/SECRET   # OAuth
+REALTIME_TOKEN_SECRET  # shared with realtime-server (socket identity tokens)
+PUBLIC_SOCKET_URL      # realtime-server URL for the browser (dev: http://localhost:4001)
+REALTIME_INTERNAL_URL, INTERNAL_SECRET   # app → realtime-server internal calls (artwork publish)
+
+# realtime-server/.env
+DATABASE_URL, REDIS_URL, REALTIME_TOKEN_SECRET, R2_PUBLIC_URL, INTERNAL_SECRET, CORS_ORIGIN, PORT
 ```
 
 ## Design System
@@ -132,26 +157,12 @@ R2_ACCOUNT_ID/ACCESS_KEY_ID/SECRET_ACCESS_KEY/BUCKET_NAME/PUBLIC_URL
 - Pastel pink / light orange palette — playful, cute, kawaii aesthetic
 - Style: claymorphism / rounded soft UI
 - Thai-language UI text throughout
-- Tailwind CSS 4 with custom CSS token variables in `src/lib/styles/tokens.css`
+- Tailwind CSS 4 — color tokens in the `@theme` block of `src/routes/layout.css`; radii/spacing/typography in `src/lib/styles/`
 
-## Current Work In Progress (as of 2026-06-20)
+## Multiplayer (pool mode) — quick facts
 
-Files with uncommitted changes:
-- `src/app.html`
-- `src/lib/components/GameCard.svelte`
-- `src/lib/components/GameCardSkeleton.svelte`
-- `src/lib/components/Navbar.svelte`
-- `src/lib/styles/colors.ts`
-- `src/lib/styles/tokens.css`
-- `src/routes/auth/login/+page.svelte`
-- `src/routes/game/create/+page.svelte`
-- `src/routes/game/detail/[id]/+page.svelte`
-- `src/routes/layout.css`
-
-Recent commits:
-- `8a9b6ce` claude skill
-- `179af98` facebook & google login (not finished)
-- `f07e8c7` add profile page
-- `ae9e5c8` add hint
-
-Facebook & Google OAuth login is started but **not finished**.
+- Players upload/pick pictures in the lobby (`/api/upload-image` → URL → socket `pool:add`); files never go over the socket
+- Socket identity comes only from the token issued by `/api/realtime/token` (`socket.data.playerId`), never from payloads
+- Answers/hints live in Redis server-side and are never sent to other players before a round ends; the lobby shows only per-player counts
+- realtime-server keeps timers and room locks in memory → run it as a single process. Dev needs Redis on `localhost:6379`; logic tests: `npm test` in `realtime-server/`
+- Full spec: `docs/multiplayer-pool-spec.md`
