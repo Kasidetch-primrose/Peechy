@@ -25,12 +25,14 @@ Peechy มี 2 process:
 | Endpoint | ใช้กับ | หมายเหตุ |
 |---|---|---|
 | `POST /api/upload-image` | รูปในเกม (reveal), ปกเกม, รูป reference, รูปในกอง multiplayer | รับ `multipart/form-data`: `file` + `purpose` (`reveal` \| `game-thumbnail` \| `reference`, ค่าอื่น → `reveal`) ใช้ได้ทั้ง guest และ user |
+| `POST /api/upload-media` | รูป + **ไฟล์เสียง** (คลังสื่อ / Quiz) | `file` + `purpose` (`quiz` default \| `reveal` \| `game-thumbnail` \| `reference`) + `durationMs` (เสียง, browser วัด, ≤ 2 นาที) · เสียง MP3/M4A/AAC/WAV/WebM/OGG ≤ 10 MB เข้า `media-audio/` · ตรวจชนิดจาก magic bytes (`media-sniff.ts`) |
+| `POST /api/media/youtube` | เพิ่มคลิป YouTube เข้าคลัง (login) | `{ url }` → แถว `kind='youtube'` 1 แถวต่อเจ้าของต่อคลิป, ชื่อคลิปจาก oEmbed |
 | `POST /api/users/me/avatar` | รูปโปรไฟล์ | endpoint แยก, ลบไฟล์เก่าใน R2 ได้ |
 | `POST /api/artworks` | ผลงาน Draw Together | ใช้ `putObject()` เขียน key ตายตัว + JSON เส้นวาด |
 
 ### 2.2 ขั้นตอน (`src/lib/server/upload.ts` → `uploadImage()`)
 
-1. ตรวจชนิดไฟล์: `image/png`, `image/jpeg`, `image/webp`, `image/gif` และขนาด ≤ 5 MB (client ตรวจซ้ำใน `MediaPicker` / `stores/multiplayer`)
+1. ตรวจชนิดไฟล์จาก **magic bytes** (ไม่เชื่อ `file.type`): `image/png`, `image/jpeg`, `image/webp`, `image/gif` และขนาด ≤ 5 MB (client ตรวจซ้ำใน `MediaPicker` / `stores/multiplayer`) — `uploadImage()` เป็น wrapper ของ `uploadMedia()` กลาง
 2. เขียนลง R2 ที่ key `game-images/{uuid}.{ext}` (ทุก purpose ใช้โฟลเดอร์เดียวกัน)
 3. คำนวณ `sha256`, `width`/`height` (`image-dimensions.ts`)
 4. คืน `{ key, url, mime, sizeBytes, sha256, width, height }`
@@ -55,8 +57,9 @@ Peechy มี 2 process:
 
 ## 3. คลังรูป (Media Library)
 
-- **API**: `GET /api/media?page=1&limit=40` — login เท่านั้น (guest ไม่มีคลัง เพราะไฟล์ของ guest ผูกกับเกม ไม่ใช่ผูกกับคน)
-- **เงื่อนไขที่แสดง** (`listForOwner`): `owner_id = ฉัน`, `deleted_at IS NULL`, `status <> 'deleted'`, `kind IN ('image','gif')`, `purpose IN ('reveal','game-thumbnail','reference')` เรียงใหม่สุดก่อน
+- **API**: `GET /api/media?page=1&limit=40&kind=image,gif&q=` — login เท่านั้น (guest ไม่มีคลัง เพราะไฟล์ของ guest ผูกกับเกม ไม่ใช่ผูกกับคน)
+  - `kind`: comma list ของ `image|gif|audio|youtube` หรือ `all` · **default `image,gif`** (client เดิมได้ผลเหมือนเดิม) · `q`: ค้นชื่อไฟล์/ชื่อคลิป
+- **เงื่อนไขที่แสดง** (`listForOwner`): `owner_id = ฉัน`, `deleted_at IS NULL`, `status <> 'deleted'`, `kind IN (...)`, `purpose NOT IN ('avatar','artwork')` เรียงใหม่สุดก่อน
 - คืน `usedInRounds` (จำนวนรอบใน reveal_images ที่ยังไม่ถูกลบ) และ `usedAsCover` (จำนวนเกมที่ใช้เป็นปก)
 - **Client**: `MediaService.list()` / `MediaService.upload()` (`src/lib/data/services/media`), type `IMediaItem` (`src/lib/data/interface/media`)
 - **UI**: `src/lib/components/MediaPicker.svelte` (สไตล์ Canva "Uploads")
@@ -213,11 +216,11 @@ games (core, ทุกชนิดเกม)                 reveal_games (exten
 | `media` | id uuid, owner_id→users (null = guest), owner_token (creator_token ของเกม guest), kind, purpose, status, storage_key (R2 key; null = external/YouTube), url, mime, size_bytes, width, height, duration_ms, poster_url/key, external_id (YouTube), sha256, original_name, updated_at, deleted_at | 1 แถว = 1 ไฟล์ |
 
 ค่าใน `media` (CHECK constraint):
-- `kind`: `image` \| `gif` \| `video` \| `youtube` (video/youtube เตรียมไว้ ยังไม่ใช้)
-- `purpose`: `reveal` \| `game-thumbnail` \| `avatar` \| `artwork` \| `reference`
+- `kind`: `image` \| `gif` \| `audio` \| `video` \| `youtube` (video เตรียมไว้ ยังไม่ใช้) — audio/youtube เพิ่มใน migration 0013
+- `purpose`: `reveal` \| `game-thumbnail` \| `avatar` \| `artwork` \| `reference` \| `quiz`
 - `status`: `pending` (อัปแล้วยังไม่ยืนยัน, GC ลบได้) \| `ready` \| `deleted` (ไฟล์ใน R2 ถูกลบแล้ว)
 - `deleted_at` = ซ่อนจากคลังของเจ้าของ (ไฟล์อาจยังถูกใช้อยู่) — คนละความหมายกับ `status='deleted'`
-- Unique: `url` (ยกเว้น youtube), `storage_key` · youtube ต้องมี `external_id` และไม่มี `storage_key`
+- Unique: `url` (ยกเว้น youtube), `storage_key`, `(coalesce(owner_id, owner_token), external_id)` สำหรับ youtube · youtube ต้องมี `external_id` และไม่มี `storage_key` (`ensureYoutubeMedia()`)
 - ถูกอ้างโดย: `reveal_images.media_id`, `games.thumbnail_media_id`, `users.avatar_media_id`, `artworks.media_id`
 
 **Multiplayer**

@@ -3,7 +3,8 @@ import { media, type MediaPurpose } from '$lib/server/db/MediaModel';
 import { revealImages } from '$lib/server/db/RevealImagesModel';
 import { games } from '$lib/server/db/GamesModel';
 import { keyFromPublicUrl } from '$lib/server/upload';
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { youtubeThumbnailUrl, youtubeWatchUrl } from '$lib/utils/youtube';
+import { and, desc, eq, ilike, inArray, isNull, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 
 /** A Drizzle database or transaction handle. */
 type Exec = Pick<typeof db, 'select' | 'insert' | 'update'>;
@@ -15,8 +16,20 @@ const MIME_BY_EXT: Record<string, string> = {
 	jpg: 'image/jpeg',
 	jpeg: 'image/jpeg',
 	webp: 'image/webp',
-	gif: 'image/gif'
+	gif: 'image/gif',
+	mp3: 'audio/mpeg',
+	m4a: 'audio/mp4',
+	aac: 'audio/aac',
+	wav: 'audio/wav',
+	webm: 'audio/webm',
+	ogg: 'audio/ogg'
 };
+
+/** media.kind of an uploaded file of this MIME type. */
+function kindOfMime(mime: string | null): 'image' | 'gif' | 'audio' {
+	if (mime?.startsWith('audio/')) return 'audio';
+	return mime === 'image/gif' ? 'gif' : 'image';
+}
 
 function extensionOf(url: string): string | null {
 	const m = /\.([A-Za-z0-9]+)(?:[?#].*)?$/.exec(url);
@@ -38,6 +51,7 @@ export async function ensureMediaForUrl(
 ): Promise<string | null> {
 	if (!url) return null;
 	const ext = extensionOf(url);
+	const mime = ext ? (MIME_BY_EXT[ext] ?? null) : null;
 	const storageKey = keyFromPublicUrl(url);
 
 	const [created] = await exec
@@ -46,12 +60,12 @@ export async function ensureMediaForUrl(
 			ownerId: owner.ownerId,
 			// a guest's token is only kept when there is no user to own the file
 			ownerToken: owner.ownerId === null ? (owner.ownerToken ?? null) : null,
-			kind: ext === 'gif' ? 'gif' : 'image',
+			kind: kindOfMime(mime),
 			purpose,
 			status: 'ready',
 			storageKey,
 			url,
-			mime: ext ? (MIME_BY_EXT[ext] ?? null) : null,
+			mime,
 			posterUrl: extra.posterUrl ?? null,
 			posterKey: extra.posterUrl ? keyFromPublicUrl(extra.posterUrl) : null
 		})
@@ -89,10 +103,12 @@ export async function recordUpload(
 		key: string;
 		url: string;
 		mime: string;
+		kind?: 'image' | 'gif' | 'audio'; // worked out from mime when left out
 		sizeBytes: number;
 		sha256: string;
 		width?: number | null;
 		height?: number | null;
+		durationMs?: number | null;
 		originalName?: string | null;
 	},
 	purpose: MediaPurpose
@@ -101,7 +117,7 @@ export async function recordUpload(
 		.insert(media)
 		.values({
 			ownerId,
-			kind: file.mime === 'image/gif' ? 'gif' : 'image',
+			kind: file.kind ?? kindOfMime(file.mime),
 			purpose,
 			status: 'ready',
 			storageKey: file.key,
@@ -111,6 +127,7 @@ export async function recordUpload(
 			sha256: file.sha256,
 			width: file.width ?? null,
 			height: file.height ?? null,
+			durationMs: file.durationMs ?? null,
 			originalName: file.originalName ? file.originalName.slice(0, 255) : null
 		})
 		.returning({ id: media.id });
@@ -118,19 +135,118 @@ export async function recordUpload(
 }
 
 /**
- * A user's picture library: their media that can be put into a game (images and GIFs whose
- * file still exists and that they have not removed), newest first, with how often each is used.
+ * Returns the id of the owner's media row for a YouTube video, creating it if needed
+ * (one row per owner and video: unique index media_youtube_owner_uq). A row the owner had
+ * removed from their library comes back. Nothing is stored in R2: the row points at YouTube.
  */
-export async function listForOwner(ownerId: number, opts: { page?: number; limit?: number } = {}) {
+export async function ensureYoutubeMedia(
+	exec: Exec,
+	videoId: string,
+	owner: MediaOwner,
+	purpose: MediaPurpose,
+	extra: { title?: string | null } = {}
+): Promise<string> {
+	const ownerToken = owner.ownerId === null ? (owner.ownerToken ?? null) : null;
+	const sameOwner =
+		owner.ownerId !== null
+			? eq(media.ownerId, owner.ownerId)
+			: ownerToken !== null
+				? and(isNull(media.ownerId), eq(media.ownerToken, ownerToken))
+				: and(isNull(media.ownerId), isNull(media.ownerToken));
+	const find = async () =>
+		(
+			await exec
+				.select({ id: media.id, originalName: media.originalName, deletedAt: media.deletedAt })
+				.from(media)
+				.where(and(eq(media.kind, 'youtube'), eq(media.externalId, videoId), sameOwner))
+				.limit(1)
+		)[0];
+
+	let row = await find();
+	if (!row) {
+		const [created] = await exec
+			.insert(media)
+			.values({
+				ownerId: owner.ownerId,
+				ownerToken,
+				kind: 'youtube',
+				purpose,
+				status: 'ready',
+				storageKey: null,
+				url: youtubeWatchUrl(videoId),
+				externalId: videoId,
+				posterUrl: youtubeThumbnailUrl(videoId),
+				originalName: extra.title ?? null
+			})
+			.onConflictDoNothing()
+			.returning({ id: media.id });
+		if (created) return created.id;
+		row = await find(); // created by a request running at the same time
+		if (!row) throw new Error(`media row for youtube ${videoId} could not be created or found`);
+	}
+
+	const patch: { deletedAt?: null; originalName?: string; updatedAt?: Date } = {};
+	if (row.deletedAt) patch.deletedAt = null;
+	if (!row.originalName && extra.title) patch.originalName = extra.title;
+	if (Object.keys(patch).length) {
+		await exec
+			.update(media)
+			.set({ ...patch, updatedAt: new Date() })
+			.where(eq(media.id, row.id));
+	}
+	return row.id;
+}
+
+/** The kinds a library can list. */
+export const LIBRARY_KINDS = ['image', 'gif', 'audio', 'youtube'] as const;
+export type LibraryKind = (typeof LIBRARY_KINDS)[number];
+
+/** A library item as GET /api/media returns it. */
+const libraryFields = {
+	id: media.id,
+	url: media.url,
+	posterUrl: media.posterUrl,
+	kind: media.kind,
+	purpose: media.purpose,
+	mime: media.mime,
+	originalName: media.originalName,
+	width: media.width,
+	height: media.height,
+	sizeBytes: media.sizeBytes,
+	durationMs: media.durationMs,
+	externalId: media.externalId,
+	createdAt: media.createdAt
+};
+
+/** Escapes LIKE wildcards so a search for "50%" finds that text. */
+function likePattern(q: string): string {
+	return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/**
+ * A user's media library: their media that can be put into a game (files that still exist
+ * and that they have not removed; not their avatar or published artworks), newest first,
+ * with how often each is used. `kinds` picks what is listed (default: pictures, as before);
+ * `q` searches the file name / video title.
+ */
+export async function listForOwner(
+	ownerId: number,
+	opts: { page?: number; limit?: number; kinds?: readonly LibraryKind[]; q?: string } = {}
+) {
 	const page = Math.max(1, opts.page ?? 1);
 	const limit = Math.max(1, Math.min(100, opts.limit ?? 40));
-	const where = and(
+	const kinds = opts.kinds?.length ? opts.kinds : (['image', 'gif'] as const);
+	const q = opts.q?.trim().slice(0, 100);
+
+	const conditions: SQL[] = [
 		eq(media.ownerId, ownerId),
 		isNull(media.deletedAt),
 		ne(media.status, 'deleted'),
-		inArray(media.kind, ['image', 'gif']),
-		inArray(media.purpose, ['reveal', 'game-thumbnail', 'reference'])
-	);
+		inArray(media.kind, [...kinds]),
+		notInArray(media.purpose, ['avatar', 'artwork'])
+	];
+	if (q) conditions.push(ilike(media.originalName, likePattern(q)));
+	const where = and(...conditions);
 
 	const [{ total }] = await db.select({ total: sql<number>`count(*)::int` }).from(media).where(where);
 
@@ -145,19 +261,7 @@ export async function listForOwner(ownerId: number, opts: { page?: number; limit
 		where g.thumbnail_media_id = ${mediaId} and g.deleted_at is null)`;
 
 	const docs = await db
-		.select({
-			id: media.id,
-			url: media.url,
-			posterUrl: media.posterUrl,
-			kind: media.kind,
-			purpose: media.purpose,
-			originalName: media.originalName,
-			width: media.width,
-			height: media.height,
-			createdAt: media.createdAt,
-			usedInRounds: rounds,
-			usedAsCover: covers
-		})
+		.select({ ...libraryFields, usedInRounds: rounds, usedAsCover: covers })
 		.from(media)
 		.where(where)
 		.orderBy(desc(media.createdAt), desc(media.id))
@@ -165,6 +269,18 @@ export async function listForOwner(ownerId: number, opts: { page?: number; limit
 		.offset((page - 1) * limit);
 
 	return { docs, total, pages: Math.ceil(total / limit) || 1 };
+}
+
+/**
+ * One library item of this owner, shaped like listForOwner's docs, or null. Used for a
+ * YouTube video just added: those are never a round's picture or a cover, so usage is 0.
+ */
+export async function getForOwner(ownerId: number, id: string) {
+	const [row] = await db
+		.select(libraryFields)
+		.from(media)
+		.where(and(eq(media.id, id), eq(media.ownerId, ownerId), isNull(media.deletedAt)));
+	return row ? { ...row, usedInRounds: 0, usedAsCover: 0 } : null;
 }
 
 /** Marks the media row of an R2 object whose file was just deleted. */
