@@ -6,6 +6,7 @@ import type {
 	DrawRatio,
 	IClearNotice,
 	IClearVote,
+	IDrawCrop,
 	IDrawPlayer,
 	IDrawReference,
 	IDrawRoom,
@@ -246,10 +247,26 @@ function _bindEvents() {
 	// Live position updates from whoever is dragging a shared layer.
 	socket.on(
 		'draw:ref:moved',
-		({ id, x, y, width, rotation }: { id: string; x: number; y: number; width: number; rotation: number }) => {
+		({
+			id,
+			x,
+			y,
+			width,
+			rotation,
+			crop
+		}: {
+			id: string;
+			x: number;
+			y: number;
+			width: number;
+			rotation: number;
+			crop?: IDrawCrop;
+		}) => {
 			drawingStore.update((s) => ({
 				...s,
-				references: s.references.map((r) => (r.id === id ? { ...r, x, y, width, rotation } : r))
+				references: s.references.map((r) =>
+					r.id === id ? { ...r, x, y, width, rotation, ...(crop ? { crop } : {}) } : r
+				)
 			}));
 		}
 	);

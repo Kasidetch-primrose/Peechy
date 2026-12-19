@@ -56,6 +56,17 @@ export type DrawTool = 'pen' | 'eraser' | 'bucket';
 // A trace-image layer under the drawing. x/y (top-left) and width are
 // fractions (0..1) of the paper's width/height, so it sits in the same place
 // on every screen; height follows from `aspect` (natural width / height).
+// How much of the original picture is cut off each side, as fractions (0..1) of the
+// picture's own width (left/right) or height (top/bottom).
+export interface IDrawCrop {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+}
+
+export const NO_CROP: IDrawCrop = { left: 0, top: 0, right: 0, bottom: 0 };
+
 export interface IDrawReference {
 	id: string;
 	url: string;
@@ -63,7 +74,10 @@ export interface IDrawReference {
 	x: number;
 	y: number;
 	width: number;
-	aspect: number;
+	aspect: number; // the ORIGINAL picture's width / height (before cropping)
+	// x/y/width (and the height that follows) describe the visible, cropped box.
+	// Optional only for safety against an older server: read it through cropOf().
+	crop?: IDrawCrop;
 	// Degrees, clockwise, in (-180, 180], about the image's centre. x/y/width
 	// describe the UNrotated box; rotation is applied on top of it.
 	rotation: number;
@@ -75,6 +89,14 @@ export interface IDrawReference {
 	// false (the default for a new upload): the server only ever sends it to its owner.
 	// true: everyone in the room sees it and can adjust it.
 	isPublic: boolean;
+}
+
+export const cropOf = (r: Pick<IDrawReference, 'crop'>): IDrawCrop => r.crop ?? NO_CROP;
+
+// Width / height of the visible (cropped) box.
+export function boxAspect(r: Pick<IDrawReference, 'aspect' | 'crop'>): number {
+	const c = cropOf(r);
+	return (r.aspect * (1 - c.left - c.right)) / (1 - c.top - c.bottom);
 }
 
 // Who is currently moving/resizing a layer (one person per layer at a time).

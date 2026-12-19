@@ -4,7 +4,10 @@
 	import DrawingService from '$lib/data/services/multiplayer/drawing';
 	import {
 		DRAW_RATIO_VALUE,
+		boxAspect,
+		cropOf,
 		type DrawRatio,
+		type IDrawCrop,
 		type DrawTool,
 		type IDrawReference,
 		type IPoint,
@@ -498,21 +501,72 @@
 		redrawAll();
 	});
 
-	// PNG of the current drawing on the white paper, always at the world's fixed size (so a
-	// saved or published picture doesn't depend on the screen it was exported from). The world
-	// is transparent (the white is CSS behind it), so composite onto white first — otherwise
-	// erased areas and empty paper would come out black/transparent depending on the viewer.
-	export function exportPng(): Promise<Blob | null> {
+	// Trace images live on R2, which sends no CORS headers: drawing them straight onto a canvas
+	// would "taint" it and toBlob() would throw. Fetch them through our own origin instead.
+	const layerBitmaps = new Map<string, Promise<ImageBitmap | null>>();
+	function loadLayerBitmap(url: string): Promise<ImageBitmap | null> {
+		let pending = layerBitmaps.get(url);
+		if (!pending) {
+			pending = fetch(`/api/draw-image?url=${encodeURIComponent(url)}`)
+				.then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
+				.then((blob) => createImageBitmap(blob))
+				.catch((e) => {
+					console.warn('[draw] could not load a trace image for export', e);
+					layerBitmaps.delete(url); // try again next time
+					return null;
+				});
+			layerBitmaps.set(url, pending);
+		}
+		return pending;
+	}
+
+	// One trace image onto the export canvas, exactly as it sits on the paper: cropped,
+	// rotated about its centre, at its opacity.
+	function drawLayer(c: CanvasRenderingContext2D, layer: IDrawReference, bmp: ImageBitmap) {
+		const crop = cropOf(layer);
+		const w = layer.width * WORLD_W;
+		const h = w / boxAspect(layer);
+		c.save();
+		c.globalAlpha = layer.opacity;
+		c.translate(layer.x * WORLD_W + w / 2, layer.y * worldH + h / 2);
+		c.rotate((layer.rotation * Math.PI) / 180);
+		c.drawImage(
+			bmp,
+			crop.left * bmp.width,
+			crop.top * bmp.height,
+			(1 - crop.left - crop.right) * bmp.width,
+			(1 - crop.top - crop.bottom) * bmp.height,
+			-w / 2,
+			-h / 2,
+			w,
+			h
+		);
+		c.restore();
+	}
+
+	// PNG of the picture on the white paper, always at the world's fixed size (so a saved or
+	// published picture doesn't depend on the screen it was exported from): white paper, then
+	// the trace images this player has showing (eye open, bottom → top), then the drawing.
+	// The world is transparent (the white is CSS behind it), so composite onto white first —
+	// otherwise erased areas and empty paper would come out black/transparent.
+	export async function exportPng(): Promise<Blob | null> {
 		ensureWorld();
-		if (!world) return Promise.resolve(null);
+		if (!world) return null;
 		if (!worldRendered) redrawAll();
+		const shown = [...renderLayers];
+		const bitmaps = await Promise.all(shown.map((l) => loadLayerBitmap(l.url)));
 		const out = document.createElement('canvas');
 		out.width = world.width;
 		out.height = world.height;
 		const outCtx = out.getContext('2d');
-		if (!outCtx) return Promise.resolve(null);
+		if (!outCtx) return null;
+		outCtx.imageSmoothingQuality = 'high';
 		outCtx.fillStyle = '#ffffff';
 		outCtx.fillRect(0, 0, out.width, out.height);
+		shown.forEach((layer, i) => {
+			const bmp = bitmaps[i];
+			if (bmp) drawLayer(outCtx, layer, bmp);
+		});
 		outCtx.drawImage(world, 0, 0);
 		return new Promise((resolve) => out.toBlob((blob) => resolve(blob), 'image/png'));
 	}
@@ -826,6 +880,7 @@
 	// whoever holds the layer, so this is optimistic: if someone else already has
 	// it, the effect below drops the local drag.
 	type Corner = 'nw' | 'ne' | 'sw' | 'se';
+	type Edge = 'n' | 's' | 'e' | 'w';
 	let dragRef = $state<IDrawReference | null>(null);
 	const renderLayers = $derived(layers.map((l) => (dragRef && dragRef.id === l.id ? dragRef : l)));
 	// Unlocked images take the pointer directly (drag / resize / rotate); locked ones are
@@ -841,10 +896,30 @@
 		{ id: 'se', sx: 1, sy: 1, classes: 'right-0 bottom-0 translate-x-1/2 translate-y-1/2 cursor-nwse-resize' }
 	];
 
+	// Crop handles sit on the middle of each side. Dragging one moves that side of the picture
+	// in or out (along the image's own, possibly rotated, axis); the opposite side stays put.
+	// sign: which way along the axis the side faces (-1 = left/top, +1 = right/bottom).
+	const MIN_VISIBLE = 0.05; // same as the server: cropping always leaves 5% of the picture
+	const EDGES: {
+		id: Edge;
+		axis: 'x' | 'y';
+		sign: -1 | 1;
+		side: keyof IDrawCrop;
+		classes: string;
+	}[] = [
+		{ id: 'n', axis: 'y', sign: -1, side: 'top', classes: 'top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 h-7 w-12 cursor-ns-resize' },
+		{ id: 's', axis: 'y', sign: 1, side: 'bottom', classes: 'bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 h-7 w-12 cursor-ns-resize' },
+		{ id: 'w', axis: 'x', sign: -1, side: 'left', classes: 'left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 h-12 w-7 cursor-ew-resize' },
+		{ id: 'e', axis: 'x', sign: 1, side: 'right', classes: 'right-0 top-1/2 translate-x-1/2 -translate-y-1/2 h-12 w-7 cursor-ew-resize' }
+	];
+	const isEdge = (kind: string): kind is Edge => kind === 'n' || kind === 's' || kind === 'e' || kind === 'w';
+	// The layer this player is cropping right now: shows the cut-off part faintly as a guide.
+	let croppingId = $state<string | null>(null);
+
 	let refDrag: {
 		pointerId: number;
 		layerId: string;
-		kind: 'move' | 'rotate' | Corner;
+		kind: 'move' | 'rotate' | Corner | Edge;
 		start: IDrawReference;
 		startPx: number;
 		startPy: number;
@@ -865,13 +940,31 @@
 
 	const clampNum = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
+	// Where the whole (uncropped) picture sits inside a layer's cropped box, in % of that box.
+	function pictureStyle(layer: IDrawReference): string {
+		const c = cropOf(layer);
+		const keepX = 1 - c.left - c.right;
+		const keepY = 1 - c.top - c.bottom;
+		return `left: ${(-c.left / keepX) * 100}%; top: ${(-c.top / keepY) * 100}%; width: ${100 / keepX}%;`;
+	}
+
+	// Ghost of the cut-off part while cropping: the whole picture, with the visible box punched out.
+	function ghostClip(layer: IDrawReference): string {
+		const c = cropOf(layer);
+		const l = c.left * 100;
+		const t = c.top * 100;
+		const r = (1 - c.right) * 100;
+		const b = (1 - c.bottom) * 100;
+		return `clip-path: polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${l}% ${t}%, ${l}% ${b}%, ${r}% ${b}%, ${r}% ${t}%, ${l}% ${t}%);`;
+	}
+
 	// Any angle -> degrees in (-180, 180].
 	function normalizeAngle(deg: number): number {
 		const wrapped = ((((deg + 180) % 360) + 360) % 360) - 180;
 		return wrapped === -180 ? 180 : wrapped;
 	}
 
-	function beginRefDrag(e: PointerEvent, layer: IDrawReference, kind: 'move' | 'rotate' | Corner) {
+	function beginRefDrag(e: PointerEvent, layer: IDrawReference, kind: 'move' | 'rotate' | Corner | Edge) {
 		if (refDrag || layer.locked) return;
 		if (e.pointerType === 'mouse' && e.button !== 0) return;
 		e.preventDefault();
@@ -889,6 +982,7 @@
 			startPy: py
 		};
 		dragRef = { ...layer };
+		croppingId = isEdge(kind) ? layer.id : null;
 		DrawingService.refGrab(code, layer.id);
 	}
 
@@ -901,7 +995,7 @@
 		// Rotation is about the image's centre, so resizing and rotating are done in
 		// pixels (the paper isn't square) and converted back to paper fractions.
 		const startWidthPx = s.width * pw;
-		const startHeightPx = startWidthPx / s.aspect;
+		const startHeightPx = startWidthPx / boxAspect(s);
 		const centerX = s.x * pw + startWidthPx / 2;
 		const centerY = s.y * ph + startHeightPx / 2;
 
@@ -913,6 +1007,38 @@
 			const snapped = Math.round(degrees / 15) * 15; // gentle snap to 15° steps
 			if (Math.abs(degrees - snapped) < 4) degrees = snapped;
 			next = { ...s, rotation: normalizeAngle(degrees) };
+		} else if (isEdge(refDrag.kind)) {
+			const edge = EDGES.find((ed) => ed.id === refDrag!.kind)!;
+			const crop = cropOf(s);
+			const theta = (s.rotation * Math.PI) / 180;
+			const horizontal = edge.axis === 'x';
+			// The image's own x axis is (cos, sin); its y axis is (-sin, cos).
+			const ax = horizontal ? Math.cos(theta) : -Math.sin(theta);
+			const ay = horizontal ? Math.sin(theta) : Math.cos(theta);
+			const fullWidthPx = startWidthPx / (1 - crop.left - crop.right); // the uncropped picture
+			const len = horizontal ? startWidthPx : startHeightPx;
+			const full = horizontal ? fullWidthPx : fullWidthPx / s.aspect;
+			// Pointer position along that axis, measured from the box's centre.
+			const along = (px * pw - centerX) * ax + (py * ph - centerY) * ay;
+			// Can grow back out to the picture's real edge; never below 5% of it
+			// (nor, sideways, below the server's minimum width of 5% of the paper).
+			const maxLen = len + crop[edge.side] * full;
+			const minLen = Math.min(len, Math.max(MIN_VISIBLE * full, horizontal ? 0.05 * pw : 0));
+			const newLen = clampNum(edge.sign * along + len / 2, minLen, maxLen);
+			const nextCrop = { ...crop, [edge.side]: clampNum(crop[edge.side] + (len - newLen) / full, 0, 1) };
+			// The opposite side stays put, so the centre moves half the change towards the dragged side.
+			const shift = (edge.sign * (newLen - len)) / 2;
+			const newCenterX = centerX + shift * ax;
+			const newCenterY = centerY + shift * ay;
+			const widthPx = horizontal ? newLen : startWidthPx;
+			const heightPx = horizontal ? startHeightPx : newLen;
+			next = {
+				...s,
+				crop: nextCrop,
+				width: widthPx / pw,
+				x: (newCenterX - widthPx / 2) / pw,
+				y: (newCenterY - heightPx / 2) / ph
+			};
 		} else {
 			// The corner opposite the dragged one stays put; aspect ratio is preserved.
 			const corner = CORNERS.find((c) => c.id === refDrag!.kind)!;
@@ -929,7 +1055,7 @@
 			const relY = py * ph - fixedY;
 			const alongWidth = relX * cos + relY * sin;
 			const widthPx = clampNum(corner.sx * alongWidth, 0.05 * pw, 1.5 * pw);
-			const heightPx = widthPx / s.aspect;
+			const heightPx = widthPx / boxAspect(s);
 			// New centre = fixed corner + R(θ)·(half of the new size, towards the dragged corner).
 			const halfX = corner.sx * (widthPx / 2);
 			const halfY = corner.sy * (heightPx / 2);
@@ -944,7 +1070,7 @@
 		}
 
 		// Same limits as the server so the image never visibly jumps back.
-		const height = (next.width * paperRatio) / next.aspect;
+		const height = (next.width * paperRatio) / boxAspect(next);
 		next.x = clampNum(next.x, -next.width + 0.1, 0.9);
 		next.y = clampNum(next.y, -height + 0.1, 0.9);
 
@@ -966,7 +1092,8 @@
 			refPending.x,
 			refPending.y,
 			refPending.width,
-			refPending.rotation
+			refPending.rotation,
+			cropOf(refPending)
 		);
 		refPending = null;
 	}
@@ -975,6 +1102,7 @@
 		if (!refDrag || e.pointerId !== refDrag.pointerId) return;
 		const { layerId } = refDrag;
 		refDrag = null;
+		croppingId = null;
 		flushRefMove();
 		DrawingService.refRelease(code, layerId);
 		// Keep showing the dropped position until the server's final state arrives.
@@ -989,6 +1117,7 @@
 		refPending = null;
 		refDrag = null;
 		dragRef = null;
+		croppingId = null;
 	}
 
 	// The server's authoritative state arrived (or the drag can no longer continue).
@@ -1041,13 +1170,21 @@
 		<!-- Trace images: a stack of layers under the drawing (later = higher), so strokes
 		     (and the eraser) never touch them. -->
 		{#each renderLayers as layer (layer.id)}
-			<img
-				src={layer.url}
-				alt=""
-				draggable="false"
-				class="pointer-events-none absolute z-0 max-w-none select-none"
-				style="left: {layer.x * 100}%; top: {layer.y * 100}%; width: {layer.width * 100}%; opacity: {layer.opacity}; transform: rotate({layer.rotation}deg);"
-			/>
+			<!-- The box is the visible (cropped) part; the whole picture sits inside it, shifted
+			     and clipped. -->
+			<div
+				class="pointer-events-none absolute z-0 overflow-hidden select-none"
+				style="left: {layer.x * 100}%; top: {layer.y * 100}%; width: {layer.width *
+					100}%; aspect-ratio: {boxAspect(layer)}; opacity: {layer.opacity}; transform: rotate({layer.rotation}deg);"
+			>
+				<img
+					src={layer.url}
+					alt=""
+					draggable="false"
+					class="absolute max-w-none select-none"
+					style={pictureStyle(layer)}
+				/>
+			</div>
 		{/each}
 		<canvas
 			bind:this={canvasEl}
@@ -1079,7 +1216,7 @@
 						? 'border-2 border-dashed border-amber-400'
 						: 'border-2 border-dashed border-primary-500'
 					: 'border border-transparent hover:border-primary-300'}"
-				style="left: {layer.x * 100}%; top: {layer.y * 100}%; width: {layer.width * 100}%; aspect-ratio: {layer.aspect}; transform: rotate({layer.rotation}deg); touch-action: none;"
+				style="left: {layer.x * 100}%; top: {layer.y * 100}%; width: {layer.width * 100}%; aspect-ratio: {boxAspect(layer)}; transform: rotate({layer.rotation}deg); touch-action: none;"
 				role="presentation"
 				onpointerdown={(e) => beginRefDrag(e, layer, 'move')}
 				onpointermove={moveRefDrag}
@@ -1091,9 +1228,21 @@
 						{refControllers[layer.id]?.name ?? 'เพื่อน'} กำลังจัดรูป
 					</span>
 				{:else if selected}
+					{#if croppingId === layer.id}
+						<!-- -inset-[2px]: line up with the picture box, not the inside of the 2px border -->
+						<span class="pointer-events-none absolute -inset-[2px]">
+							<img
+								src={layer.url}
+								alt=""
+								draggable="false"
+								class="absolute max-w-none opacity-30 select-none"
+								style="{pictureStyle(layer)} {ghostClip(layer)}"
+							/>
+						</span>
+					{/if}
 					<!-- Rotate handle: drag around the image's centre (snaps to 15° steps) -->
 					<span
-						class="absolute top-2 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary-500 text-sm leading-none text-white shadow-md active:cursor-grabbing"
+						class="absolute top-4 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary-500 text-sm leading-none text-white shadow-md active:cursor-grabbing"
 						role="presentation"
 						title="หมุนรูป"
 						onpointerdown={(e) => beginRefDrag(e, layer, 'rotate')}
@@ -1113,8 +1262,24 @@
 						<span
 							class="absolute h-6 w-6 rounded-full border-2 border-white bg-primary-500 shadow-md {corner.classes}"
 							role="presentation"
+							title="ย่อ/ขยายรูป"
 							onpointerdown={(e) => beginRefDrag(e, layer, corner.id)}
 						></span>
+					{/each}
+					<!-- Crop handles: a solid bar on the middle of each side (wider invisible hit area). -->
+					{#each EDGES as edge (edge.id)}
+						<span
+							class="absolute flex items-center justify-center {edge.classes}"
+							role="presentation"
+							title="ครอปรูป (ลากเพื่อตัดขอบ)"
+							onpointerdown={(e) => beginRefDrag(e, layer, edge.id)}
+						>
+							<span
+								class="block rounded-full border-2 border-white bg-primary-500 shadow-md {edge.axis === 'y'
+									? 'h-3.5 w-9'
+									: 'h-9 w-3.5'}"
+							></span>
+						</span>
 					{/each}
 				{/if}
 			</div>
