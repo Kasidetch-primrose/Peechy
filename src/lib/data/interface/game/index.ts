@@ -4,18 +4,22 @@ import type { IAvatarCrop } from '$lib/data/interface/user';
 // Entity types (mirrors Go model structs)
 // ---------------------------------------------------------------------------
 
+export type GameType = 'reveal' | 'quiz';
+
 export interface IGame {
 	id: number;
+	type?: GameType;
 	createdAt: string;
 	deletedAt: string | null;
 	name: string;
 	description: string | null;
-	creatorId: number;
+	creatorId: number | null;
 	creatorToken?: string; // only present in the create response, never in GET responses
 	creatorUsername?: string | null; // in paginate / getOne responses; null when a guest made the game
 	creatorAvatarUrl?: string | null;
 	creatorAvatarCrop?: IAvatarCrop | null;
 	difficulty: string | null;
+	questionCount?: number | null;
 	isPublic: boolean | null;
 	likes: number | null;
 	isLiked?: boolean;
@@ -103,6 +107,7 @@ export interface IStatusResponse {
 export interface ISearchGames {
 	search?: string;
 	difficulty?: string;
+	type?: GameType;
 	creatorId?: number;
 	isPublic?: boolean;
 	viewerUserId?: number;

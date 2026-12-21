@@ -26,6 +26,7 @@ export interface IMediaItem {
 	createdAt: string;
 	usedInRounds: number; // active rounds (pictures) in games that use it
 	usedAsCover: number; // games that use it as their cover
+	usedInQuiz?: number; // active quiz questions/options that use it
 }
 
 export interface IMediaListResponse {

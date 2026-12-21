@@ -86,6 +86,10 @@ export async function loadEditData(id: number) {
 		]);
 		if (gameRes.status === 'success') {
 			const g = gameRes.doc;
+			if (g.type === 'quiz') {
+				goto(`/game/create/quiz?id=${id}`, { replaceState: true });
+				return;
+			}
 			gameCreateStore.update((s) => ({
 				...s,
 				gameName: g.name,

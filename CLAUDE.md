@@ -22,7 +22,7 @@ Users can create games, set hints, publish, and browse other games.
 | Fuzzy Match | Fuse.js (threshold 0.35) for guess checking |
 | Build | Vite 7; schema in Drizzle, migrations 0008+ run as `scripts/migrate-00xx-*.mjs` |
 
-> ⚠️ **Pending migrations (not yet applied to the real DB):** `scripts/migrate-0013-media-audio.mjs` (media: audio / quiz / YouTube) — must run before deploying the Phase 1 media code. Dry run first, then `--apply`. Remove this line once applied.
+> ⚠️ **Pending migrations (not yet applied to the real DB):** `scripts/migrate-0013-media-audio.mjs` (media: audio / quiz / YouTube) and `scripts/migrate-0014-quiz.mjs` (quiz tables + `games_type_check`) — must run before deploying. Dry run first, then `--apply`. Remove this line once applied.
 
 ## Project Structure
 

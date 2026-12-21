@@ -155,8 +155,14 @@
 			class="absolute inset-x-0 bottom-[7.2rem] {compact ? 'max-sm:bottom-[4.25rem] max-sm:h-10' : ''} z-1 h-16 bg-gradient-to-b from-transparent to-black/28"
 		></div>
 
-		<!-- Difficulty badge -->
-		{#if game.difficulty}
+		<!-- Game type / difficulty badge -->
+		{#if game.type === 'quiz'}
+			<span
+				class="absolute top-3 left-3 z-10 rounded-full border border-primary-300/70 bg-primary-500/90 px-[0.65rem] py-[0.2rem] text-[0.68rem] font-bold tracking-wide text-white shadow-sm backdrop-blur-md"
+			>
+				Quiz
+			</span>
+		{:else if game.difficulty}
 			<span
 				class="absolute top-3 left-3 z-10 rounded-full px-[0.6rem] py-[0.2rem] text-[0.68rem] font-bold tracking-wide backdrop-blur-md"
 				style="background: {DIFFICULTY_COLOR[difficultyKey] ??

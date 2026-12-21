@@ -4,7 +4,7 @@ import { baseColumns } from './base';
 import { users } from './UserModel';
 import { media } from './MediaModel';
 
-export type GameType = 'reveal';
+export type GameType = 'reveal' | 'quiz';
 
 // Core row shared by every game type. Type-specific data lives in a 1:1 extension table
 // keyed by game_id (reveal_games for 'reveal'), enforced by the (id, type) composite FK.
@@ -34,6 +34,6 @@ export const games = pgTable(
 		// The DB constraint is UNIQUE (id, type); drizzle-kit introspects it as (type, id), so it is
 		// declared in that order to keep `drizzle-kit push` from seeing a difference.
 		unique('games_id_type_uq').on(t.type, t.id),
-		check('games_type_check', sql`type IN ('reveal')`)
+		check('games_type_check', sql`type IN ('reveal', 'quiz')`)
 	]
 );

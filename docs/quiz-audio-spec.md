@@ -214,10 +214,10 @@ Builder (การ์ดคำถาม): ข้อความ · แถบส�
 | Phase | งาน | เสร็จเมื่อ |
 |---|---|---|
 | 1 ✅ | Migration 0013 (media kind/purpose/index) · `uploadMedia` + magic bytes · `/api/upload-media` · YouTube parse + `/api/media/youtube` · `ensureMediaForUrl` รู้จักเสียง · `GET /api/media?kind=&q=` | อัปโหลดเสียง/เพิ่ม YouTube แล้วเห็นใน API คลัง · ฟีเจอร์เดิมทำงานเหมือนเดิม |
-| 2 | MediaPicker แท็บ รูปภาพ/เสียง/YouTube · AudioRecorder · MediaRenderer (Image/Audio/YouTube) | เลือก/อัด/preview เสียงและ YouTube ได้ใน picker · builder reveal เดิมไม่เปลี่ยน |
-| 3 | Migration 0014 (quiz tables + `games_type_check`) · Drizzle models · `logic/quiz` · API แก้เกม | สร้าง/แก้/อ่านเกม quiz ผ่าน API ได้ทั้ง guest และ user |
-| 4 | หน้าเลือกประเภท + `/game/create/quiz` | สร้าง quiz ครบทุกแบบสื่อจากหน้าเว็บ |
-| 5 | Session API + `/game/quiz/[id]` + หน้าสรุป · detail/GameCard/games รองรับ type | เล่นจบเกม คะแนนถูก กันโกงตามหัวข้อ 3 |
+| 2 ✅ | MediaPicker แท็บ รูปภาพ/เสียง/YouTube · AudioRecorder · MediaRenderer (Image/Audio/YouTube) | เลือก/อัด/preview เสียงและ YouTube ได้ใน picker · builder reveal เดิมไม่เปลี่ยน |
+| 3 ✅ | Migration 0014 (quiz tables + `games_type_check`) · Drizzle models · `logic/quiz` · API แก้เกม | สร้าง/แก้/อ่านเกม quiz ผ่าน API ได้ทั้ง guest และ user |
+| 4 ✅ | หน้าเลือกประเภท + `/game/create/quiz` | สร้าง quiz ครบทุกแบบสื่อจากหน้าเว็บ |
+| 5 ✅ | Session API + `/game/quiz/[id]` + หน้าสรุป · detail/GameCard/games รองรับ type | เล่นจบเกม คะแนนถูก กันโกงตามหัวข้อ 3 |
 | 6 (ภายหลัง) | Speed bonus · Leaderboard · สถิติรายข้อ · Duplicate quiz · Multiplayer quiz · Video upload · transcode เสียงเป็น m4a · GC ไฟล์ R2 ที่ไม่มีใครใช้ | — |
 
 Phase 1–2 ไม่แตะเกม Reveal เลยนอกจาก default ของ picker/API ที่คงพฤติกรรมเดิมไว้

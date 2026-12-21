@@ -2,6 +2,7 @@ import { db } from '$lib/server/db';
 import { media, type MediaPurpose } from '$lib/server/db/MediaModel';
 import { revealImages } from '$lib/server/db/RevealImagesModel';
 import { games } from '$lib/server/db/GamesModel';
+import { quizOptionMedia, quizQuestionMedia, quizOptions, quizQuestions } from '$lib/server/db/QuizModel';
 import { keyFromPublicUrl } from '$lib/server/upload';
 import { youtubeThumbnailUrl, youtubeWatchUrl } from '$lib/utils/youtube';
 import { and, desc, eq, ilike, inArray, isNull, ne, notInArray, sql, type SQL } from 'drizzle-orm';
@@ -259,9 +260,21 @@ export async function listForOwner(
 		where ri.media_id = ${mediaId} and ri.deleted_at is null and g.deleted_at is null)`;
 	const covers = sql<number>`(select count(*)::int from ${games} g
 		where g.thumbnail_media_id = ${mediaId} and g.deleted_at is null)`;
+	const usedInQuiz = sql<number>`(
+		(select count(*)::int from ${quizQuestionMedia} qm
+			join ${quizQuestions} q on q.id = qm.question_id
+			join ${games} g on g.id = q.game_id
+			where qm.media_id = ${mediaId} and qm.deleted_at is null and q.deleted_at is null and g.deleted_at is null)
+		+
+		(select count(*)::int from ${quizOptionMedia} om
+			join ${quizOptions} o on o.id = om.option_id
+			join ${quizQuestions} q on q.id = o.question_id
+			join ${games} g on g.id = q.game_id
+			where om.media_id = ${mediaId} and om.deleted_at is null and o.deleted_at is null and q.deleted_at is null and g.deleted_at is null)
+	)`;
 
 	const docs = await db
-		.select({ ...libraryFields, usedInRounds: rounds, usedAsCover: covers })
+		.select({ ...libraryFields, usedInRounds: rounds, usedAsCover: covers, usedInQuiz })
 		.from(media)
 		.where(where)
 		.orderBy(desc(media.createdAt), desc(media.id))
@@ -280,7 +293,7 @@ export async function getForOwner(ownerId: number, id: string) {
 		.select(libraryFields)
 		.from(media)
 		.where(and(eq(media.id, id), eq(media.ownerId, ownerId), isNull(media.deletedAt)));
-	return row ? { ...row, usedInRounds: 0, usedAsCover: 0 } : null;
+	return row ? { ...row, usedInRounds: 0, usedAsCover: 0, usedInQuiz: 0 } : null;
 }
 
 /** Marks the media row of an R2 object whose file was just deleted. */

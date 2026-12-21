@@ -120,7 +120,7 @@
 				{#if $isCreatorStore}
 					<div class="flex items-center gap-2">
 						<a
-							href="/game/create?id={game.id}"
+							href={game.type === 'quiz' ? `/game/create/quiz?id=${game.id}` : `/game/create?id=${game.id}`}
 							class="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:border-primary-400 hover:text-primary-600"
 						>
 							<svg
@@ -204,7 +204,11 @@
 				{/if}
 
 				<div class="flex flex-wrap items-center gap-2">
-					{#if game.difficulty}
+					{#if game.type === 'quiz'}
+						<span class="rounded-full bg-primary-500 px-3 py-0.5 text-xs font-semibold text-white">
+							Quiz
+						</span>
+					{:else if game.difficulty}
 						<span
 							class="rounded-full px-3 py-0.5 text-xs font-semibold {difficultyBg[
 								game.difficulty
@@ -257,7 +261,11 @@
 					</span>
 
 					<span class="text-xs text-gray-400">
-						{images.length} รูป
+						{#if game.type === 'quiz'}
+							{game.questionCount ?? 0} ข้อ
+						{:else}
+							{images.length} รูป
+						{/if}
 					</span>
 				</div>
 
@@ -333,13 +341,23 @@
 
 			<!-- ! Play buttons -->
 			<div class="mt-3 flex shrink-0 flex-wrap gap-3">
-				<button
-					onclick={() => goto(`/game/play/${game!.id}`)}
-					disabled={images.length === 0}
-					class="rounded-xl bg-primary-500 px-8 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
-				>
-					{images.length === 0 ? 'ยังไม่มีรูปภาพ' : '▶ เริ่มเล่น'}
-				</button>
+				{#if game.type === 'quiz'}
+					<button
+						onclick={() => goto(`/game/quiz/${game!.id}`)}
+						disabled={(game.questionCount ?? 0) === 0}
+						class="rounded-xl bg-primary-500 px-8 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
+					>
+						{(game.questionCount ?? 0) === 0 ? 'ยังไม่มีคำถาม' : '▶ เริ่มทำควิซ'}
+					</button>
+				{:else}
+					<button
+						onclick={() => goto(`/game/play/${game!.id}`)}
+						disabled={images.length === 0}
+						class="rounded-xl bg-primary-500 px-8 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
+					>
+						{images.length === 0 ? 'ยังไม่มีรูปภาพ' : '▶ เริ่มเล่น'}
+					</button>
+				{/if}
 			</div>
 		</div>
 		<!-- </div> -->

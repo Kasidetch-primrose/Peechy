@@ -4,6 +4,7 @@ export * from './MediaModel';
 export * from './GamesModel';
 export * from './RevealGamesModel';
 export * from './RevealImagesModel';
+export * from './QuizModel';
 export * from './GameSessionsModel';
 export * from './MultiplayerModel';
 export * from './auth.schema';
