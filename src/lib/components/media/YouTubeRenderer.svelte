@@ -54,7 +54,7 @@
 >
 	<div
 		class="relative aspect-video w-full overflow-hidden rounded-xl bg-gray-900 shadow-sm {compact
-			? 'max-h-44'
+			? 'max-h-36'
 			: ''}"
 	>
 		{#if playing && videoId}

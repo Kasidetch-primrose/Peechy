@@ -81,7 +81,7 @@
 	<title>เล่น Quiz | Peechy</title>
 </svelte:head>
 
-<div class="mx-auto min-h-[calc(100vh-4rem)] w-full max-w-[48rem] px-4 py-6 pb-16">
+<div class="animate-game-enter flex min-h-[calc(100dvh-4rem)] flex-col bg-linear-to-br from-primary-100/40 via-white to-primary-100/20">
 	{#if $quizPlayStore.phase === 'loading'}
 		<div class="flex flex-col gap-4 py-6" aria-busy="true">
 			<div class="h-4 w-full animate-pulse rounded-full bg-primary-100"></div>
@@ -119,42 +119,42 @@
 		{@const isFeedback = $quizPlayStore.phase === 'feedback' && fb !== null}
 
 		<!-- Top progress & score bar -->
-		<div class="mb-5 flex flex-col gap-2">
-			<div class="flex items-center justify-between gap-2 text-sm">
+		<div class="relative z-10 flex shrink-0 flex-col gap-2 border-b border-primary-100/60 bg-white/50 px-4 py-3 text-sm backdrop-blur-sm sm:px-6">
+			<div class="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2">
 				<button
 					type="button"
 					onclick={() => goto(`/game/detail/${gameId}`)}
-					class="inline-flex items-center gap-1 rounded-full bg-white/70 px-3 py-1 text-xs font-medium text-gray-600 hover:bg-white hover:text-primary-600"
+				class="inline-flex w-fit items-center gap-1 rounded-full bg-white/70 px-3 py-1 text-xs font-medium text-gray-600 hover:bg-white hover:text-primary-600"
 				>
 					← ออกจากเกม
 				</button>
-				<span class="font-bold text-gray-800">
+				<span class="text-center font-bold text-gray-800">
 					ข้อ {q.index + 1} / {q.totalQuestions}
 				</span>
-				<span class="rounded-full bg-primary-100 px-3 py-1 text-xs font-bold text-primary-700">
+				<span class="justify-self-end rounded-full bg-primary-100 px-3 py-1 text-xs font-bold text-primary-700">
 					{$quizPlayStore.totalScore} คะแนน
 				</span>
 			</div>
 
-			<div class="h-2.5 w-full overflow-hidden rounded-full bg-white/80 shadow-inner">
+			<div class="absolute bottom-0 left-0 h-1 w-full bg-primary-100">
 				<div
-					class="h-full rounded-full bg-gradient-to-r from-primary-400 to-primary-500 transition-[width] duration-300"
+					class="h-full bg-primary-500 transition-[width] duration-300"
 					style="width: {progressPct}%"
 				></div>
 			</div>
 
 			{#if q.timeLimit && remainingSec !== null && !isFeedback}
-				<div class="flex items-center gap-2 pt-1">
+			<div class="flex items-center gap-2 px-1">
 					<span
 						class="min-w-12 text-xs font-bold {remainingSec <= 5 ? 'animate-pulse text-red-500' : 'text-gray-600'}"
 					>
 						⏱ {remainingSec}s
 					</span>
-					<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-200/70">
+					<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-white/80 shadow-inner">
 						<div
 							class="h-full rounded-full transition-[width] duration-200 {remainingSec <= 5
 								? 'bg-red-500'
-								: 'bg-secondary-yellow'}"
+								: 'bg-primary-400'}"
 							style="width: {timerPct}%"
 						></div>
 					</div>
@@ -163,7 +163,8 @@
 		</div>
 
 		<!-- Question Card -->
-		<section class="rounded-3xl border border-primary-100/80 bg-white/90 p-5 shadow-md backdrop-blur-sm sm:p-7">
+		<main class="flex w-full flex-1 flex-col items-center justify-center px-4 py-3 sm:px-8">
+		<section class="w-full max-w-6xl rounded-3xl border border-primary-100/80 bg-white/90 p-4 shadow-md backdrop-blur-sm sm:p-5 lg:p-6">
 			{#if q.questionText}
 				<h1 class="text-lg font-bold leading-relaxed whitespace-pre-wrap text-gray-900 sm:text-xl">
 					{q.questionText}
@@ -171,21 +172,21 @@
 			{/if}
 
 			{#if q.media.length > 0}
-				<div class="mt-4 grid gap-3 {q.media.length === 1 ? 'grid-cols-1' : 'sm:grid-cols-2'}">
+				<div class="mt-3 grid gap-2 {q.media.length === 1 ? 'grid-cols-1' : 'sm:grid-cols-2'}">
 					{#each q.media as m (m.id)}
-						<MediaRenderer media={m} />
+						<MediaRenderer media={m} compact />
 					{/each}
 				</div>
 			{/if}
 
 			<!-- Options -->
-			<div class="mt-6 grid gap-3 {q.options.some((o) => o.media.length > 0) ? 'sm:grid-cols-2' : 'grid-cols-1'}">
+			<div class="mt-4 grid gap-2 {q.options.some((o) => o.media.length > 0) ? 'sm:grid-cols-2' : 'grid-cols-1'}">
 				{#each q.options as o, oi (o.id)}
 					{@const isSelected = $quizPlayStore.selectedOptionId === o.id}
 					{@const isCorrectOpt = isFeedback && fb?.correctOptionId === o.id}
 					{@const isWrongSelected = isFeedback && isSelected && !isCorrectOpt}
 					<div
-						class="flex flex-col gap-2 rounded-2xl border-2 p-3 transition {isCorrectOpt
+						class="flex flex-col gap-1.5 rounded-2xl border-2 p-2.5 transition {isCorrectOpt
 							? 'border-success bg-success/15'
 							: isWrongSelected
 								? 'border-red-400 bg-red-50'
@@ -195,7 +196,7 @@
 					>
 						<!-- Media lives outside the select button so playing audio/YouTube NEVER picks the option -->
 						{#if o.media.length > 0}
-							<div class="flex flex-col gap-2">
+							<div class="flex flex-col gap-1.5">
 								{#each o.media as m (m.id)}
 									<MediaRenderer media={m} compact />
 								{/each}
@@ -262,7 +263,7 @@
 			{/if}
 
 			<!-- Action button -->
-			<div class="mt-6 flex justify-end">
+			<div class="mt-4 flex justify-end">
 				{#if isFeedback}
 					<button
 						type="button"
@@ -283,6 +284,7 @@
 				{/if}
 			</div>
 		</section>
+		</main>
 	{:else if $quizPlayStore.phase === 'result' && $quizPlayStore.result}
 		{@const r = $quizPlayStore.result}
 		{@const pct = r.maxScore > 0 ? Math.round((r.score / r.maxScore) * 100) : 0}
