@@ -51,7 +51,7 @@
 		| { kind: 'option'; qId: string; oId: string };
 
 	let pickerTarget = $state<PickerTarget | null>(null);
-	let pickerWarning = $state('');
+	let pickerWarnings = $state<Record<string, string>>({});
 	let coverFileInput = $state<HTMLInputElement | null>(null);
 
 	// ── Docked library panel on wide screens (logged-in users only) ───────────
@@ -107,7 +107,8 @@
 	});
 
 	function openPicker(target: PickerTarget) {
-		pickerWarning = '';
+		const key = target.kind === 'question' ? `question:${target.qId}` : target.kind === 'option' ? `option:${target.qId}:${target.oId}` : '';
+		if (key) pickerWarnings[key] = '';
 		if (showDock && target.kind !== 'cover') {
 			libraryOpen = true;
 			pickerTarget = target;
@@ -122,10 +123,10 @@
 			setQuizThumbnailFromLibrary(items[0].url);
 		} else if (target.kind === 'question') {
 			const warn = addMediaToQuestion(target.qId, items);
-			if (warn) pickerWarning = warn;
+			pickerWarnings[`question:${target.qId}`] = warn ?? '';
 		} else {
 			const warn = addMediaToOption(target.qId, target.oId, items);
-			if (warn) pickerWarning = warn;
+			pickerWarnings[`option:${target.qId}:${target.oId}`] = warn ?? '';
 		}
 	}
 
@@ -199,7 +200,7 @@
 				: 'เพิ่มสื่อในคำถาม'
 	);
 	const pickerKinds = $derived(pickerTarget?.kind === 'cover' ? IMAGE_KINDS : QUIZ_KINDS);
-	const pickerMultiple = $derived(pickerTarget?.kind !== 'cover');
+	const pickerMultiple = false;
 </script>
 
 <svelte:head>
@@ -312,13 +313,6 @@
 				{#if !$authUserStore.user && !isEditMode}
 					<div class="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-800">
 						คุณกำลังสร้างเกมในโหมดผู้เยี่ยมชม เกมจะถูกจำสิทธิ์แก้ไขไว้ในเบราว์เซอร์นี้เท่านั้น (เข้าสู่ระบบเพื่อเก็บคลังสื่อและจัดการเกมได้ทุกอุปกรณ์)
-					</div>
-				{/if}
-
-				{#if pickerWarning}
-					<div class="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800" role="status">
-						<span>{pickerWarning}</span>
-						<button type="button" onclick={() => (pickerWarning = '')} class="font-semibold text-amber-600 hover:underline">ปิด</button>
 					</div>
 				{/if}
 
@@ -686,6 +680,11 @@
 									</div>
 								{/if}
 							</div>
+							{#if pickerWarnings[`question:${q._id}`]}
+								<p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+									{pickerWarnings[`question:${q._id}`]}
+								</p>
+							{/if}
 
 							<!-- Options A-F -->
 							<div class="mt-5 flex flex-col gap-2.5">
@@ -793,6 +792,11 @@
 												{/each}
 											</div>
 										{/if}
+									{#if pickerWarnings[`option:${q._id}:${o._id}`]}
+										<p class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+											{pickerWarnings[`option:${q._id}:${o._id}`]}
+										</p>
+									{/if}
 									</div>
 								{/each}
 							</div>

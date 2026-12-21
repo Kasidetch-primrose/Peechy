@@ -14,15 +14,13 @@
 	} = $props();
 </script>
 
-<div
-	class="relative overflow-hidden rounded-xl bg-primary-50/50 {compact ? 'max-h-40' : 'max-h-[26rem]'} {className}"
->
+<div class="relative flex justify-center overflow-hidden rounded-xl bg-primary-50/50 {className}">
 	<img
 		src={url}
 		{alt}
 		loading="lazy"
 		decoding="async"
-		class="mx-auto h-full w-full object-contain {compact ? 'max-h-40' : 'max-h-[26rem]'}"
+		class="block h-auto max-w-full object-contain {compact ? 'max-h-40' : 'max-h-[26rem]'}"
 	/>
 	{#if isGif}
 		<span

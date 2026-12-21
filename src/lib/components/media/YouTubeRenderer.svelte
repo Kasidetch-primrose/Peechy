@@ -53,9 +53,9 @@
 	onpointerdown={(e) => e.stopPropagation()}
 >
 	<div
-		class="relative aspect-video w-full overflow-hidden rounded-xl bg-gray-900 shadow-sm {compact
-			? 'max-h-36'
-			: ''}"
+		class="relative mx-auto aspect-video w-full overflow-hidden rounded-xl bg-gray-900 shadow-sm {compact
+			? 'max-w-[32rem]'
+			: 'max-w-[56rem]'}"
 	>
 		{#if playing && videoId}
 			<iframe

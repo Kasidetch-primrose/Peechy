@@ -7,8 +7,8 @@ import type { IQuizMediaInput, IQuizSaveInput } from '$lib/data/interface/quiz';
 
 export const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 export const MAX_QUESTIONS = 100;
-export const MAX_QUESTION_MEDIA = 4;
-export const MAX_OPTION_MEDIA = 2;
+export const MAX_QUESTION_MEDIA = 1;
+export const MAX_OPTION_MEDIA = 1;
 export const MIN_OPTIONS = 2;
 export const MAX_OPTIONS = 6;
 export const MAX_QUESTION_TEXT = 500;
