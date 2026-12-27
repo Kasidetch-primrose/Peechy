@@ -81,10 +81,8 @@ interface ValidatedQuiz {
 	thumbnailUrl: string | null;
 	thumbnailPositionX: number;
 	thumbnailPositionY: number;
-	defaultTimeLimit: number | null;
 	shuffleQuestions: boolean;
 	shuffleOptions: boolean;
-	showExplanation: boolean;
 	questions: ValidatedQuestion[];
 }
 
@@ -98,7 +96,10 @@ function validateTimeLimit(v: unknown, label: string): number | null {
 	if (v === null || v === undefined || v === '') return null;
 	const n = Number(v);
 	if (!Number.isInteger(n) || n < MIN_TIME_LIMIT || n > MAX_TIME_LIMIT) {
-		throw new QuizError(400, `${label}ต้องเป็นตัวเลข ${MIN_TIME_LIMIT}–${MAX_TIME_LIMIT} วินาที หรือไม่จำกัด`);
+		throw new QuizError(
+			400,
+			`${label}ต้องเป็นตัวเลข ${MIN_TIME_LIMIT}–${MAX_TIME_LIMIT} วินาที หรือไม่จำกัด`
+		);
 	}
 	return n;
 }
@@ -156,8 +157,6 @@ export function validateQuizInput(raw: unknown): ValidatedQuiz {
 			? Math.min(100, Math.max(0, input.thumbnailPositionY))
 			: 50;
 
-	const defaultTimeLimit = validateTimeLimit(input.defaultTimeLimit, 'เวลาเริ่มต้น');
-
 	if (!Array.isArray(input.questions) || input.questions.length < 1) {
 		throw new QuizError(400, 'ต้องมีคำถามอย่างน้อย 1 ข้อ');
 	}
@@ -183,7 +182,11 @@ export function validateQuizInput(raw: unknown): ValidatedQuiz {
 			throw new QuizError(400, `${qLabel}: ต้องมีข้อความคำถามหรือสื่ออย่างน้อย 1 อย่าง`);
 		}
 
-		if (!Array.isArray(q.options) || q.options.length < MIN_OPTIONS || q.options.length > MAX_OPTIONS) {
+		if (
+			!Array.isArray(q.options) ||
+			q.options.length < MIN_OPTIONS ||
+			q.options.length > MAX_OPTIONS
+		) {
 			throw new QuizError(400, `${qLabel}: ต้องมีตัวเลือก ${MIN_OPTIONS}–${MAX_OPTIONS} ข้อ`);
 		}
 
@@ -193,7 +196,10 @@ export function validateQuizInput(raw: unknown): ValidatedQuiz {
 			if (!o || typeof o !== 'object') throw new QuizError(400, `${oLabel}: ข้อมูลไม่ถูกต้อง`);
 			const text = cleanText(o.text);
 			if (text && text.length > MAX_OPTION_TEXT) {
-				throw new QuizError(400, `${oLabel}: ข้อความตัวเลือกต้องไม่เกิน ${MAX_OPTION_TEXT} ตัวอักษร`);
+				throw new QuizError(
+					400,
+					`${oLabel}: ข้อความตัวเลือกต้องไม่เกิน ${MAX_OPTION_TEXT} ตัวอักษร`
+				);
 			}
 			const oMedia = validateMediaList(o.media, MAX_OPTION_MEDIA, oLabel);
 			if (!text && oMedia.length === 0) {
@@ -220,10 +226,8 @@ export function validateQuizInput(raw: unknown): ValidatedQuiz {
 		thumbnailUrl,
 		thumbnailPositionX: posX,
 		thumbnailPositionY: posY,
-		defaultTimeLimit,
 		shuffleQuestions: Boolean(input.shuffleQuestions),
 		shuffleOptions: Boolean(input.shuffleOptions),
-		showExplanation: input.showExplanation !== undefined ? Boolean(input.showExplanation) : true,
 		questions
 	};
 }
@@ -297,7 +301,9 @@ async function loadMediaForQuestions(questionIds: number[]) {
 		})
 		.from(quizQuestionMedia)
 		.innerJoin(media, eq(media.id, quizQuestionMedia.mediaId))
-		.where(and(inArray(quizQuestionMedia.questionId, questionIds), isNull(quizQuestionMedia.deletedAt)))
+		.where(
+			and(inArray(quizQuestionMedia.questionId, questionIds), isNull(quizQuestionMedia.deletedAt))
+		)
 		.orderBy(asc(quizQuestionMedia.orderIndex), asc(quizQuestionMedia.id));
 	for (const r of rows) {
 		const list = byQuestion.get(r.questionId) ?? [];
@@ -346,7 +352,12 @@ async function loadMediaForOptions(optionIds: number[]) {
 	return byOption;
 }
 
-async function replaceQuestionMedia(tx: Tx, questionId: number, items: NormalizedMedia[], owner: MediaOwner) {
+async function replaceQuestionMedia(
+	tx: Tx,
+	questionId: number,
+	items: NormalizedMedia[],
+	owner: MediaOwner
+) {
 	await tx
 		.update(quizQuestionMedia)
 		.set({ deletedAt: new Date() })
@@ -357,7 +368,12 @@ async function replaceQuestionMedia(tx: Tx, questionId: number, items: Normalize
 	}
 }
 
-async function replaceOptionMedia(tx: Tx, optionId: number, items: NormalizedMedia[], owner: MediaOwner) {
+async function replaceOptionMedia(
+	tx: Tx,
+	optionId: number,
+	items: NormalizedMedia[],
+	owner: MediaOwner
+) {
 	await tx
 		.update(quizOptionMedia)
 		.set({ deletedAt: new Date() })
@@ -405,10 +421,8 @@ export async function createQuiz(
 		await tx.insert(quizGames).values({
 			gameId: created.id,
 			gameType: 'quiz',
-			defaultTimeLimit: data.defaultTimeLimit,
 			shuffleQuestions: data.shuffleQuestions,
-			shuffleOptions: data.shuffleOptions,
-			showExplanation: data.showExplanation
+			shuffleOptions: data.shuffleOptions
 		});
 
 		for (let qi = 0; qi < data.questions.length; qi++) {
@@ -460,10 +474,8 @@ export async function getQuizForEdit(gameId: number): Promise<IQuizEditDoc | nul
 			thumbnailPositionX: games.thumbnailPositionX,
 			thumbnailPositionY: games.thumbnailPositionY,
 			creatorId: games.creatorId,
-			defaultTimeLimit: quizGames.defaultTimeLimit,
 			shuffleQuestions: quizGames.shuffleQuestions,
-			shuffleOptions: quizGames.shuffleOptions,
-			showExplanation: quizGames.showExplanation
+			shuffleOptions: quizGames.shuffleOptions
 		})
 		.from(games)
 		.innerJoin(quizGames, eq(quizGames.gameId, games.id))
@@ -518,10 +530,8 @@ export async function getQuizForEdit(gameId: number): Promise<IQuizEditDoc | nul
 		thumbnailPositionX: row.thumbnailPositionX,
 		thumbnailPositionY: row.thumbnailPositionY,
 		creatorId: row.creatorId,
-		defaultTimeLimit: row.defaultTimeLimit,
 		shuffleQuestions: row.shuffleQuestions,
 		shuffleOptions: row.shuffleOptions,
-		showExplanation: row.showExplanation,
 		questions: qRows.map((q) => ({
 			id: q.id,
 			questionText: q.questionText,
@@ -581,18 +591,14 @@ export async function updateQuiz(gameId: number, raw: unknown): Promise<{ id: nu
 			.values({
 				gameId,
 				gameType: 'quiz',
-				defaultTimeLimit: data.defaultTimeLimit,
 				shuffleQuestions: data.shuffleQuestions,
-				shuffleOptions: data.shuffleOptions,
-				showExplanation: data.showExplanation
+				shuffleOptions: data.shuffleOptions
 			})
 			.onConflictDoUpdate({
 				target: quizGames.gameId,
 				set: {
-					defaultTimeLimit: data.defaultTimeLimit,
 					shuffleQuestions: data.shuffleQuestions,
-					shuffleOptions: data.shuffleOptions,
-					showExplanation: data.showExplanation
+					shuffleOptions: data.shuffleOptions
 				}
 			});
 
@@ -850,7 +856,6 @@ export async function getCurrentQuestion(
 	const questionId = session.questionOrder[session.currentIndex];
 	const [quizCfg] = await db
 		.select({
-			defaultTimeLimit: quizGames.defaultTimeLimit,
 			shuffleOptions: quizGames.shuffleOptions
 		})
 		.from(quizGames)
@@ -925,7 +930,7 @@ export async function getCurrentQuestion(
 			index: session.currentIndex,
 			totalQuestions: session.totalQuestions,
 			questionText: qRow.questionText,
-			timeLimit: qRow.timeLimit ?? quizCfg?.defaultTimeLimit ?? null,
+			timeLimit: qRow.timeLimit,
 			startedAt: startedAt.toISOString(),
 			media: qMediaMap.get(qRow.id) ?? [],
 			options
@@ -946,8 +951,7 @@ export async function submitAnswer(
 		throw new QuizError(400, 'questionId ไม่ถูกต้อง');
 	}
 	const optionIdRaw = body.optionId;
-	const optionId =
-		optionIdRaw === null || optionIdRaw === undefined ? null : Number(optionIdRaw);
+	const optionId = optionIdRaw === null || optionIdRaw === undefined ? null : Number(optionIdRaw);
 	if (optionId !== null && (!Number.isInteger(optionId) || optionId <= 0)) {
 		throw new QuizError(400, 'optionId ไม่ถูกต้อง');
 	}
@@ -987,14 +991,6 @@ export async function submitAnswer(
 			.limit(1);
 		if (already) throw new QuizError(409, 'ตอบข้อนี้ไปแล้ว');
 
-		const [quizCfg] = await tx
-			.select({
-				defaultTimeLimit: quizGames.defaultTimeLimit,
-				showExplanation: quizGames.showExplanation
-			})
-			.from(quizGames)
-			.where(eq(quizGames.gameId, session.gameId));
-
 		const [qRow] = await tx
 			.select({
 				id: quizQuestions.id,
@@ -1020,7 +1016,7 @@ export async function submitAnswer(
 		const now = new Date();
 		const startedAt = session.currentQuestionStartedAt ?? now;
 		const timeTakenMs = Math.max(0, now.getTime() - startedAt.getTime());
-		const effectiveTimeLimit = qRow.timeLimit ?? quizCfg?.defaultTimeLimit ?? null;
+		const effectiveTimeLimit = qRow.timeLimit;
 		const overTime =
 			effectiveTimeLimit !== null && timeTakenMs > effectiveTimeLimit * 1000 + TIMER_GRACE_MS;
 
@@ -1060,7 +1056,7 @@ export async function submitAnswer(
 			isCorrect,
 			timedOut,
 			correctOptionId: correctOption.id,
-			explanation: quizCfg?.showExplanation !== false ? qRow.explanation : null,
+			explanation: qRow.explanation,
 			score: points,
 			totalScore,
 			correctCount,
@@ -1084,8 +1080,7 @@ export async function getSessionResult(
 	const [game] = await db
 		.select({
 			id: games.id,
-			name: games.name,
-			showExplanation: quizGames.showExplanation
+			name: games.name
 		})
 		.from(games)
 		.innerJoin(quizGames, eq(quizGames.gameId, games.id))
@@ -1116,10 +1111,7 @@ export async function getSessionResult(
 					.where(and(inArray(quizOptions.questionId, qIds), isNull(quizOptions.deletedAt)))
 					.orderBy(asc(quizOptions.orderIndex), asc(quizOptions.id))
 			: Promise.resolve([]),
-		db
-			.select()
-			.from(quizSessionAnswers)
-			.where(eq(quizSessionAnswers.sessionId, sessionId)),
+		db.select().from(quizSessionAnswers).where(eq(quizSessionAnswers.sessionId, sessionId)),
 		loadMediaForQuestions(qIds)
 	]);
 
@@ -1142,7 +1134,7 @@ export async function getSessionResult(
 			questionId: qId,
 			order: idx + 1,
 			questionText: q?.questionText ?? null,
-			explanation: game?.showExplanation !== false ? (q?.explanation ?? null) : null,
+			explanation: q?.explanation ?? null,
 			questionMedia: qMediaMap.get(qId) ?? [],
 			options: opts.map((o) => ({
 				id: o.id,

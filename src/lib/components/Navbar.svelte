@@ -68,7 +68,7 @@
 		{ href: '/', label: 'หน้าหลัก' },
 		{ href: '/game/create', label: 'สร้างเกม' },
 		{
-			label: 'รายการเกม',
+			label: 'เล่นเกม',
 			children: [
 				{ href: '/games', label: 'ทั้งหมด' },
 				{ href: '/games?type=reveal', label: 'เปิดป้ายทายภาพ' },
@@ -97,7 +97,10 @@
 	}
 </script>
 
-<svelte:window onclick={() => (openMenu = null)} onkeydown={(e) => e.key === 'Escape' && (openMenu = null)} />
+<svelte:window
+	onclick={() => (openMenu = null)}
+	onkeydown={(e) => e.key === 'Escape' && (openMenu = null)}
+/>
 
 <header
 	class="sticky top-0 z-50 border-b border-primary-200/60 bg-primary-100/80 shadow-sm shadow-primary-200/40 backdrop-blur-md"
@@ -116,7 +119,7 @@
 		<!-- Desktop links -->
 		<ul class="hidden items-center gap-sm lg:flex" role="list">
 			{#each navLinks as link}
-				<li>
+				<li class="flex">
 					{#if 'children' in link}
 						<div class="relative">
 							<button
@@ -175,7 +178,9 @@
 		<!-- Desktop CTA -->
 		<div class="hidden items-center gap-sm lg:flex">
 			<!-- Join multiplayer room by code -->
-			<div class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white">
+			<div
+				class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white"
+			>
 				<input
 					type="text"
 					bind:value={joinCode}
@@ -188,12 +193,23 @@
 					type="button"
 					onclick={handleJoinRoom}
 					disabled={joining || !isValidCode(joinCode.trim())}
-					class="flex shrink-0 items-center justify-center bg-primary-500 px-3 whitespace-nowrap py-1.5 text-sm font-medium text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
+					class="flex shrink-0 items-center justify-center bg-primary-500 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 				>
 					{#if joining}
 						<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-							<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-							<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+							<circle
+								class="opacity-25"
+								cx="12"
+								cy="12"
+								r="10"
+								stroke="currentColor"
+								stroke-width="4"
+							/>
+							<path
+								class="opacity-75"
+								fill="currentColor"
+								d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+							/>
 						</svg>
 					{:else}
 						เข้าร่วม
@@ -291,12 +307,15 @@
 							<button
 								type="button"
 								aria-expanded={openMobileGroup === link.label}
-								onclick={() => (openMobileGroup = openMobileGroup === link.label ? null : link.label)}
+								onclick={() =>
+									(openMobileGroup = openMobileGroup === link.label ? null : link.label)}
 								class="flex w-full items-center justify-between rounded-full px-sm py-xs text-sm font-medium text-gray-700 hover:bg-primary-100 hover:text-primary-500"
 							>
 								{link.label}
 								<svg
-									class="h-3 w-3 transition-transform {openMobileGroup === link.label ? 'rotate-180' : ''}"
+									class="h-3 w-3 transition-transform {openMobileGroup === link.label
+										? 'rotate-180'
+										: ''}"
 									viewBox="0 0 20 20"
 									fill="currentColor"
 									aria-hidden="true"
@@ -305,7 +324,10 @@
 								</svg>
 							</button>
 							{#if openMobileGroup === link.label}
-								<ul class="mt-1 flex flex-col gap-1 pl-md" transition:slide={{ duration: 180, easing: cubicOut }}>
+								<ul
+									class="mt-1 flex flex-col gap-1 pl-md"
+									transition:slide={{ duration: 180, easing: cubicOut }}
+								>
 									{#each link.children as child}
 										<li>
 											<a
@@ -331,7 +353,9 @@
 					</li>
 				{/each}
 				<li>
-					<div class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white">
+					<div
+						class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white"
+					>
 						<input
 							type="text"
 							bind:value={joinCode}
@@ -344,12 +368,28 @@
 							type="button"
 							onclick={handleJoinRoom}
 							disabled={joining || !isValidCode(joinCode.trim())}
-							class="flex shrink-0 items-center justify-center bg-primary-500 px-3 whitespace-nowrap py-2 text-sm font-medium text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
+							class="flex shrink-0 items-center justify-center bg-primary-500 px-3 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 						>
 							{#if joining}
-								<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-									<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-									<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+								<svg
+									class="h-4 w-4 animate-spin"
+									viewBox="0 0 24 24"
+									fill="none"
+									aria-hidden="true"
+								>
+									<circle
+										class="opacity-25"
+										cx="12"
+										cy="12"
+										r="10"
+										stroke="currentColor"
+										stroke-width="4"
+									/>
+									<path
+										class="opacity-75"
+										fill="currentColor"
+										d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+									/>
 								</svg>
 							{:else}
 								เข้าร่วม

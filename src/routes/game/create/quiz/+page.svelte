@@ -4,8 +4,10 @@
 	import { onMount } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
+	import MediaService from '$lib/data/services/media';
 	import { authUserStore } from '$lib/data/stores/authUser';
 	import MediaPicker from '$lib/components/MediaPicker.svelte';
+	import CoverEditor from '$lib/components/CoverEditor.svelte';
 	import MediaRenderer from '$lib/components/media/MediaRenderer.svelte';
 	import {
 		quizCreateStore,
@@ -14,6 +16,7 @@
 		uploadQuizThumbnail,
 		setQuizThumbnailFromLibrary,
 		removeQuizThumbnail,
+		updateQuizThumbnailPosition,
 		addQuestion,
 		duplicateQuestion,
 		removeQuestion,
@@ -50,9 +53,29 @@
 		| { kind: 'question'; qId: string }
 		| { kind: 'option'; qId: string; oId: string };
 
+	type SlotTarget = Exclude<PickerTarget, { kind: 'cover' }>;
+	type LibraryTab = 'image' | 'audio' | 'youtube';
+
+	const MEDIA_CHOICES: { tab: LibraryTab; icon: string; label: string }[] = [
+		{ tab: 'image', icon: '🖼️', label: 'รูป' },
+		{ tab: 'audio', icon: '🎵', label: 'เสียง' },
+		{ tab: 'youtube', icon: '▶️', label: 'YouTube' }
+	];
+	const UPLOAD_ACCEPT =
+		'image/png,image/jpeg,image/webp,image/gif,audio/*,.mp3,.m4a,.aac,.wav,.webm,.ogg';
+
 	let pickerTarget = $state<PickerTarget | null>(null);
+	/** The library tab asked for last (a new object each time, so asking again works). */
+	let tabRequest = $state<{ tab: LibraryTab } | null>(null);
+	/** The question / option whose media choices are open. */
+	let chooserKey = $state<string | null>(null);
+	let uploading = $state<Record<string, boolean>>({});
+	let slotFileInput = $state<HTMLInputElement>();
+	let uploadTarget: SlotTarget | null = null;
+	const isUploading = $derived(Object.values(uploading).some(Boolean));
 	let pickerWarnings = $state<Record<string, string>>({});
-	let coverFileInput = $state<HTMLInputElement | null>(null);
+	/** Changes when a cover finishes uploading on the page, so the docked library shows it. */
+	let libraryRefreshKey = $state(0);
 
 	// ── Docked library panel on wide screens (logged-in users only) ───────────
 	const WIDE_QUERY = '(min-width: 1024px)';
@@ -106,40 +129,102 @@
 		};
 	});
 
+	const slotKey = (target: SlotTarget) =>
+		target.kind === 'question' ? `question:${target.qId}` : `option:${target.qId}:${target.oId}`;
+
 	function openPicker(target: PickerTarget) {
-		const key = target.kind === 'question' ? `question:${target.qId}` : target.kind === 'option' ? `option:${target.qId}:${target.oId}` : '';
-		if (key) pickerWarnings[key] = '';
-		if (showDock && target.kind !== 'cover') {
-			libraryOpen = true;
-			pickerTarget = target;
-		} else {
-			pickerTarget = target;
+		if (showDock) libraryOpen = true;
+		pickerTarget = target;
+	}
+
+	function closePicker() {
+		pickerTarget = null;
+		chooserKey = null;
+	}
+
+	function openCoverPicker() {
+		chooserKey = null;
+		tabRequest = { tab: 'image' };
+		openPicker({ kind: 'cover' });
+	}
+
+	function toggleChooser(target: SlotTarget) {
+		const key = slotKey(target);
+		const wasOpen = chooserKey === key;
+		closePicker();
+		if (!wasOpen) chooserKey = key;
+	}
+
+	function chooseFromLibrary(target: SlotTarget, tab: LibraryTab) {
+		pickerWarnings[slotKey(target)] = '';
+		tabRequest = { tab };
+		openPicker(target);
+	}
+
+	function chooseUpload(target: SlotTarget) {
+		pickerTarget = null;
+		uploadTarget = target;
+		slotFileInput?.click();
+	}
+
+	/** Uploads one file straight into the question / option; it also lands in the library. */
+	async function onSlotFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		const target = uploadTarget;
+		if (!file || !target) return;
+		const key = slotKey(target);
+		pickerWarnings[key] = '';
+		chooserKey = null;
+		uploading[key] = true;
+		try {
+			const res = await MediaService.uploadMedia(file, { purpose: 'quiz' });
+			applyPickedItems(target, [
+				{
+					id: res.mediaId ?? `guest-${crypto.randomUUID()}`,
+					url: res.url,
+					posterUrl: null,
+					kind: res.kind,
+					purpose: 'quiz',
+					mime: res.mime,
+					originalName: file.name,
+					width: res.width,
+					height: res.height,
+					sizeBytes: res.sizeBytes,
+					durationMs: res.durationMs,
+					externalId: null,
+					createdAt: new Date().toISOString(),
+					usedInRounds: 0,
+					usedAsCover: 0
+				}
+			]);
+			libraryRefreshKey += 1;
+			tabRequest = { tab: res.kind === 'audio' ? 'audio' : 'image' };
+		} catch (err) {
+			pickerWarnings[key] = (err as Error).message || 'อัปโหลดไม่สำเร็จ';
+		} finally {
+			uploading[key] = false;
 		}
 	}
 
 	function applyPickedItems(target: PickerTarget, items: IMediaItem[]) {
 		if (!items.length) return;
-		if (target.kind === 'cover') {
-			setQuizThumbnailFromLibrary(items[0].url);
-		} else if (target.kind === 'question') {
-			const warn = addMediaToQuestion(target.qId, items);
-			pickerWarnings[`question:${target.qId}`] = warn ?? '';
-		} else {
-			const warn = addMediaToOption(target.qId, target.oId, items);
-			pickerWarnings[`option:${target.qId}:${target.oId}`] = warn ?? '';
-		}
+		if (target.kind === 'cover') setQuizThumbnailFromLibrary(items[0].url);
+		else if (target.kind === 'question') addMediaToQuestion(target.qId, items);
+		else addMediaToOption(target.qId, target.oId, items);
 	}
 
 	function onDockPick(item: IMediaItem) {
 		if (!pickerTarget) return;
 		applyPickedItems(pickerTarget, [item]);
+		if (pickerTarget.kind === 'cover') pickerTarget = null;
 	}
 
 	function onOverlayConfirm(items: IMediaItem[]) {
 		const target = pickerTarget;
-		pickerTarget = null;
-		if (!target) return;
-		applyPickedItems(target, items);
+		closePicker();
+		if (target) applyPickedItems(target, items);
 	}
 
 	const usedUrls = $derived.by(() => {
@@ -180,15 +265,18 @@
 	}
 
 	// ── Cover file pick ───────────────────────────────────────────────────────
-	function onCoverFile(e: Event) {
+	async function onCoverFile(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = '';
-		if (file) uploadQuizThumbnail(file);
+		if (!file) return;
+		await uploadQuizThumbnail(file);
+		libraryRefreshKey += 1;
 	}
 
 	function handleFormSubmit(e: Event) {
 		e.preventDefault();
+		if (isUploading) return;
 		submitQuiz(editId);
 	}
 
@@ -207,6 +295,80 @@
 	<title>{isEditMode ? 'แก้ไขเกม Quiz' : 'สร้างเกม Quiz'} | Peechy</title>
 </svelte:head>
 
+{#snippet toggle(key: 'isPublic' | 'shuffleQuestions' | 'shuffleOptions', label: string)}
+	<label class="flex cursor-pointer items-center gap-2.5 select-none">
+		<button
+			type="button"
+			role="switch"
+			aria-checked={$quizCreateStore[key]}
+			aria-label={label}
+			onclick={() => quizCreateStore.update((s) => ({ ...s, [key]: !s[key] }))}
+			class="relative h-6 w-11 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 {$quizCreateStore[
+				key
+			]
+				? 'bg-primary-500'
+				: 'bg-gray-200'}"
+		>
+			<span
+				class="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform {$quizCreateStore[
+					key
+				]
+					? 'left-[calc(100%-1.375rem)]'
+					: 'left-0.5'}"
+			></span>
+		</button>
+		<span class="text-sm text-gray-700">{label}</span>
+	</label>
+{/snippet}
+
+{#snippet mediaChooser(target: SlotTarget)}
+	{@const picking =
+		pickerTarget !== null &&
+		pickerTarget.kind !== 'cover' &&
+		slotKey(pickerTarget) === slotKey(target)}
+	<div class="grid grid-cols-4 gap-2" role="group" aria-label="เลือกชนิดสื่อ">
+		{#each MEDIA_CHOICES as choice (choice.tab)}
+			{@const active = picking && tabRequest?.tab === choice.tab}
+			<button
+				type="button"
+				aria-pressed={active}
+				onclick={() => chooseFromLibrary(target, choice.tab)}
+				class="flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-medium transition {active
+					? 'border-violet-500 bg-violet-100 text-violet-700'
+					: 'border-gray-200 bg-white text-gray-600 hover:border-violet-300 hover:bg-violet-50'}"
+			>
+				<span class="text-lg" aria-hidden="true">{choice.icon}</span>
+				{choice.label}
+			</button>
+		{/each}
+		<button
+			type="button"
+			onclick={() => chooseUpload(target)}
+			class="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-white px-2 py-2.5 text-xs font-medium text-gray-600 transition hover:border-violet-300 hover:bg-violet-50"
+		>
+			<span class="text-lg" aria-hidden="true">📤</span>
+			อัปโหลด
+		</button>
+	</div>
+{/snippet}
+
+{#snippet uploadingNote()}
+	<p class="flex items-center gap-2 text-xs text-gray-500" role="status">
+		<span
+			class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-violet-200 border-t-violet-500"
+		></span>
+		กำลังอัปโหลด...
+	</p>
+{/snippet}
+
+<input
+	bind:this={slotFileInput}
+	type="file"
+	accept={UPLOAD_ACCEPT}
+	class="hidden"
+	onchange={onSlotFile}
+/>
+
 {#if $quizCreateStore.loadingEdit}
 	<div class="min-h-screen py-8 pb-16" aria-busy="true">
 		<div class="mx-auto flex w-225 max-w-full flex-col gap-5 px-4">
@@ -216,7 +378,9 @@
 		</div>
 	</div>
 {:else if $quizCreateStore.loadError}
-	<div class="mx-auto flex min-h-[60vh] w-full max-w-[28rem] flex-col items-center justify-center gap-4 px-4 text-center">
+	<div
+		class="mx-auto flex min-h-[60vh] w-full max-w-[28rem] flex-col items-center justify-center gap-4 px-4 text-center"
+	>
 		<span class="text-5xl">😕</span>
 		<p class="text-base font-medium text-gray-700">{$quizCreateStore.loadError}</p>
 		<button
@@ -233,7 +397,7 @@
 			{#if libraryOpen}
 				<aside
 					class="fixed left-0 z-30 border-r border-primary-100/80 shadow-[4px_0_24px_rgba(232,124,90,0.08)]
-						{pickerTarget ? 'ring-2 ring-primary-300 ring-inset' : ''}"
+						{pickerTarget ? 'ring-2 ring-violet-400 ring-inset' : ''}"
 					style:top="{dockTop}px"
 					style:height="calc(100dvh - {dockTop}px)"
 					style:width="{dockLayout.panelW}px"
@@ -241,23 +405,32 @@
 				>
 					<MediaPicker
 						docked
-						acceptedKinds={QUIZ_KINDS}
-						uploadPurpose="quiz"
+						acceptedKinds={pickerKinds}
+						uploadPurpose={pickerTarget?.kind === 'cover' ? 'game-thumbnail' : 'quiz'}
+						refreshKey={libraryRefreshKey}
+						{tabRequest}
+						focused={pickerTarget !== null}
 						target={pickerTarget?.kind === 'cover'
 							? 'cover'
 							: pickerTarget?.kind === 'option'
 								? 'quiz-option'
-								: 'quiz-question'}
+								: pickerTarget?.kind === 'question'
+									? 'quiz-question'
+									: 'rounds'}
 						{usedUrls}
 						labels={{
-							pick: pickerTarget?.kind === 'option' ? '+ ใส่ในตัวเลือก' : '+ ใส่ในคำถาม',
+							pick: !pickerTarget
+								? 'เลือกคำถามก่อน'
+								: pickerTarget.kind === 'option'
+									? '+ ใส่ในตัวเลือก'
+									: '+ ใส่ในคำถาม',
 							subtitle: pickerTarget ? 'แตะสื่อที่ต้องการ' : 'เลือกคำถาม/ตัวเลือกก่อนแตะสื่อ'
 						}}
 						onPick={onDockPick}
-						onCancelTarget={() => (pickerTarget = null)}
+						onCancelTarget={closePicker}
 						onCollapse={() => {
 							libraryOpen = false;
-							pickerTarget = null;
+							closePicker();
 						}}
 					/>
 				</aside>
@@ -295,7 +468,15 @@
 							class="flex h-9 w-9 items-center justify-center rounded-full border border-primary-200 bg-white/80 text-gray-600 transition hover:border-primary-300 hover:text-primary-600"
 							aria-label="ย้อนกลับ"
 						>
-							<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+							<svg
+								viewBox="0 0 24 24"
+								class="h-4 w-4"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2.5"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							>
 								<path d="m15 18-6-6 6-6" />
 							</svg>
 						</button>
@@ -311,14 +492,21 @@
 				</div>
 
 				{#if !$authUserStore.user && !isEditMode}
-					<div class="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-800">
-						คุณกำลังสร้างเกมในโหมดผู้เยี่ยมชม เกมจะถูกจำสิทธิ์แก้ไขไว้ในเบราว์เซอร์นี้เท่านั้น (เข้าสู่ระบบเพื่อเก็บคลังสื่อและจัดการเกมได้ทุกอุปกรณ์)
+					<div
+						class="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-800"
+					>
+						คุณกำลังสร้างเกมในโหมดผู้เยี่ยมชม เกมจะถูกจำสิทธิ์แก้ไขไว้ในเบราว์เซอร์นี้เท่านั้น
+						(เข้าสู่ระบบเพื่อเก็บคลังสื่อและจัดการเกมได้ทุกอุปกรณ์)
 					</div>
 				{/if}
 
-				<!-- Metadata + Quiz Settings Card -->
-				<section class="rounded-2xl border border-primary-100/60 bg-white/85 p-6 shadow-md backdrop-blur-sm">
-					<h2 class="mb-4 text-sm font-semibold tracking-wide text-gray-500 uppercase">ข้อมูลเกมและตั้งค่า</h2>
+				<!-- Game metadata card (same layout as the reveal builder) -->
+				<section
+					class="rounded-2xl border border-primary-100/60 bg-white/80 p-6 shadow-md backdrop-blur-sm"
+				>
+					<h2 class="mb-4 text-sm font-semibold tracking-wide text-gray-500 uppercase">
+						ข้อมูลเกม
+					</h2>
 					<div class="flex flex-col gap-4">
 						<div class="flex flex-col gap-1.5">
 							<label for="quiz-name" class="text-sm font-medium text-gray-700">
@@ -336,7 +524,7 @@
 									}))}
 								placeholder="เช่น ทายเพลงอนิเมะ 2026"
 								required
-								class="rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+								class="rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
 							/>
 						</div>
 
@@ -344,152 +532,37 @@
 							<label for="quiz-desc" class="text-sm font-medium text-gray-700">คำอธิบาย</label>
 							<textarea
 								id="quiz-desc"
-								rows="2"
 								value={$quizCreateStore.description}
-								oninput={(e) =>
-									quizCreateStore.update((s) => ({
-										...s,
-										description: (e.target as HTMLTextAreaElement).value
-									}))}
-								placeholder="รายละเอียดสั้นๆ เกี่ยวกับควิซนี้..."
-								class="resize-none rounded-xl border border-gray-200 px-3.5 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+								oninput={(e) => {
+									const val = (e.target as HTMLTextAreaElement).value.slice(0, 300);
+									(e.target as HTMLTextAreaElement).value = val;
+									quizCreateStore.update((s) => ({ ...s, description: val }));
+								}}
+								maxlength={300}
+								rows={3}
+								placeholder="อธิบายเนื้อหาเกมสั้นๆ..."
+								class="resize-none rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
 							></textarea>
+							<span class="self-end text-xs text-gray-400"
+								>{$quizCreateStore.description.length}/300</span
+							>
 						</div>
 
-						<!-- Cover Image -->
-						<div class="flex flex-col gap-1.5">
-							<span class="text-sm font-medium text-gray-700">ภาพปกเกม</span>
-							<input
-								bind:this={coverFileInput}
-								type="file"
-								accept="image/png,image/jpeg,image/webp,image/gif"
-								class="hidden"
-								onchange={onCoverFile}
-							/>
-							{#if $quizCreateStore.thumbnailPreview}
-								<div class="relative h-44 w-full max-w-[24rem] overflow-hidden rounded-2xl border border-primary-100 bg-gray-100">
-									<img
-										src={$quizCreateStore.thumbnailPreview}
-										alt="ภาพปกเกม"
-										class="h-full w-full object-cover"
-										style="object-position: {$quizCreateStore.thumbnailPosition.x}% {$quizCreateStore.thumbnailPosition.y}%"
-									/>
-									{#if $quizCreateStore.thumbnailStatus === 'uploading'}
-										<div class="absolute inset-0 flex items-center justify-center bg-black/35">
-											<span class="h-7 w-7 animate-spin rounded-full border-3 border-white/60 border-t-white"></span>
-										</div>
-									{/if}
-									<button
-										type="button"
-										onclick={removeQuizThumbnail}
-										class="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-xs text-white hover:bg-red-500"
-										aria-label="ลบภาพปก"
-									>
-										✕
-									</button>
-								</div>
-							{:else}
-								<div class="flex flex-wrap gap-2">
-									<button
-										type="button"
-										onclick={() => coverFileInput?.click()}
-										class="rounded-xl border border-dashed border-primary-300 bg-primary-50/60 px-4 py-2 text-sm font-medium text-primary-700 transition hover:bg-primary-100/70"
-									>
-										+ อัปโหลดภาพปก
-									</button>
-									{#if $authUserStore.user}
-										<button
-											type="button"
-											onclick={() => openPicker({ kind: 'cover' })}
-											class="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-primary-300 hover:text-primary-600"
-										>
-											เลือกจากคลังรูป
-										</button>
-									{/if}
-								</div>
-							{/if}
-							{#if $quizCreateStore.thumbnailError}
-								<p class="text-xs text-red-500">{$quizCreateStore.thumbnailError}</p>
-							{/if}
-						</div>
+						<CoverEditor
+							preview={$quizCreateStore.thumbnailPreview}
+							position={$quizCreateStore.thumbnailPosition}
+							status={$quizCreateStore.thumbnailStatus}
+							error={$quizCreateStore.thumbnailError}
+							onFile={onCoverFile}
+							onRemove={removeQuizThumbnail}
+							onMove={updateQuizThumbnailPosition}
+							onLibrary={$authUserStore.user ? openCoverPicker : undefined}
+						/>
 
-						<!-- Settings grid -->
-						<div class="grid gap-4 border-t border-primary-100/80 pt-4 sm:grid-cols-2">
-							<div class="flex flex-col gap-1.5">
-								<label for="default-time" class="text-sm font-medium text-gray-700">
-									เวลาเริ่มต้นต่อข้อ (วินาที)
-								</label>
-								<input
-									id="default-time"
-									type="number"
-									min="5"
-									max="300"
-									placeholder="ไม่จำกัดเวลา"
-									value={$quizCreateStore.defaultTimeLimit}
-									oninput={(e) =>
-										quizCreateStore.update((s) => ({
-											...s,
-											defaultTimeLimit: (e.target as HTMLInputElement).value
-										}))}
-									class="rounded-xl border border-gray-200 px-3.5 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-								/>
-								<p class="text-[11px] text-gray-400">เว้นว่าง = ไม่จำกัด · หรือใส่ 5–300 วินาที</p>
-							</div>
-
-							<div class="flex flex-col justify-center gap-2.5">
-								<label class="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
-									<input
-										type="checkbox"
-										checked={$quizCreateStore.isPublic}
-										onchange={(e) =>
-											quizCreateStore.update((s) => ({
-												...s,
-												isPublic: (e.target as HTMLInputElement).checked
-											}))}
-										class="h-4 w-4 rounded accent-primary-500"
-									/>
-									เปิดเป็นเกมสาธารณะ
-								</label>
-								<label class="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
-									<input
-										type="checkbox"
-										checked={$quizCreateStore.shuffleQuestions}
-										onchange={(e) =>
-											quizCreateStore.update((s) => ({
-												...s,
-												shuffleQuestions: (e.target as HTMLInputElement).checked
-											}))}
-										class="h-4 w-4 rounded accent-primary-500"
-									/>
-									สุ่มลำดับคำถาม
-								</label>
-								<label class="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
-									<input
-										type="checkbox"
-										checked={$quizCreateStore.shuffleOptions}
-										onchange={(e) =>
-											quizCreateStore.update((s) => ({
-												...s,
-												shuffleOptions: (e.target as HTMLInputElement).checked
-											}))}
-										class="h-4 w-4 rounded accent-primary-500"
-									/>
-									สุ่มลำดับตัวเลือก
-								</label>
-								<label class="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
-									<input
-										type="checkbox"
-										checked={$quizCreateStore.showExplanation}
-										onchange={(e) =>
-											quizCreateStore.update((s) => ({
-												...s,
-												showExplanation: (e.target as HTMLInputElement).checked
-											}))}
-										class="h-4 w-4 rounded accent-primary-500"
-									/>
-									แสดงคำอธิบายเฉลยหลังตอบ
-								</label>
-							</div>
+						<div class="flex flex-wrap items-center gap-x-6 gap-y-3">
+							{@render toggle('isPublic', 'เผยแพร่สาธารณะ')}
+							{@render toggle('shuffleQuestions', 'สุ่มลำดับคำถาม')}
+							{@render toggle('shuffleOptions', 'สุ่มลำดับตัวเลือก')}
 						</div>
 					</div>
 				</section>
@@ -498,6 +571,8 @@
 				<div class="flex flex-col gap-4">
 					{#each $quizCreateStore.questions as q, qi (q._id)}
 						{@const qErrors = $quizCreateStore.validationAttempted ? validateQuestion(q) : []}
+						{@const qTarget: SlotTarget = { kind: 'question', qId: q._id }}
+						{@const qKey = slotKey(qTarget)}
 						{@const isTargetQ = pickerTarget?.kind === 'question' && pickerTarget.qId === q._id}
 						<article
 							draggable="true"
@@ -507,15 +582,17 @@
 							ondragend={onDragEnd}
 							class="rounded-2xl border-2 bg-white/90 p-5 shadow-md backdrop-blur-sm transition
 								{qErrors.length
-									? 'border-red-300'
-									: isTargetQ
-										? 'border-primary-400 ring-2 ring-primary-100'
-										: dragOverIdx === qi && dragIdx !== qi
-											? 'border-dashed border-primary-400 bg-primary-50/40'
-											: 'border-primary-100/70'}"
+								? 'border-red-300'
+								: isTargetQ
+									? 'border-violet-400 ring-2 ring-violet-200'
+									: dragOverIdx === qi && dragIdx !== qi
+										? 'border-dashed border-primary-400 bg-primary-50/40'
+										: 'border-primary-100/70'}"
 						>
 							<!-- Card Header -->
-							<div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+							<div
+								class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3"
+							>
 								<div class="flex items-center gap-2">
 									<span
 										class="cursor-grab text-gray-300 select-none hover:text-gray-500 active:cursor-grabbing"
@@ -524,7 +601,9 @@
 									>
 										⋮⋮
 									</span>
-									<span class="rounded-full bg-primary-100 px-3 py-0.5 text-xs font-bold text-primary-700">
+									<span
+										class="text-primary-700 rounded-full bg-primary-100 px-3 py-0.5 text-xs font-bold"
+									>
 										ข้อที่ {qi + 1}
 									</span>
 								</div>
@@ -571,7 +650,10 @@
 
 							<!-- Inline validation errors -->
 							{#if qErrors.length > 0}
-								<div class="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-600" role="alert">
+								<div
+									class="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-600"
+									role="alert"
+								>
 									<ul class="list-inside list-disc space-y-0.5">
 										{#each qErrors as err}
 											<li>{err}</li>
@@ -592,7 +674,11 @@
 										maxlength={MAX_QUESTION_TEXT}
 										value={q.questionText}
 										oninput={(e) =>
-											updateQuestionField(q._id, 'questionText', (e.target as HTMLTextAreaElement).value)}
+											updateQuestionField(
+												q._id,
+												'questionText',
+												(e.target as HTMLTextAreaElement).value
+											)}
 										placeholder="พิมพ์คำถาม (หรือเว้นว่างถ้าใช้รูป/เสียง/วิดีโอแทน)"
 										class="resize-none rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
 									></textarea>
@@ -609,7 +695,7 @@
 										value={q.timeLimit}
 										oninput={(e) =>
 											updateQuestionField(q._id, 'timeLimit', (e.target as HTMLInputElement).value)}
-										placeholder="ตามเกม"
+										placeholder="ไม่จำกัด"
 										class="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
 									/>
 								</div>
@@ -621,16 +707,22 @@
 									<span class="text-xs font-medium text-gray-600">
 										สื่อประกอบคำถาม ({q.media.length}/{MAX_QUESTION_MEDIA})
 									</span>
-									{#if q.media.length < MAX_QUESTION_MEDIA}
-										<button
-											type="button"
-											onclick={() => openPicker({ kind: 'question', qId: q._id })}
-											class="rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-semibold text-primary-700 transition hover:bg-primary-100"
-										>
-											+ เพิ่มรูป / เสียง / YouTube
-										</button>
-									{/if}
+									<button
+										type="button"
+										aria-expanded={chooserKey === qKey}
+										onclick={() => toggleChooser(qTarget)}
+										class="text-primary-700 rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-semibold transition hover:bg-primary-100"
+									>
+										{q.media.length ? 'เปลี่ยนสื่อ' : '+ เพิ่มรูป / เสียง / YouTube'}
+									</button>
 								</div>
+
+								{#if chooserKey === qKey}
+									{@render mediaChooser(qTarget)}
+								{/if}
+								{#if uploading[qKey]}
+									{@render uploadingNote()}
+								{/if}
 
 								{#if q.media.length > 0}
 									<div class="grid gap-3 sm:grid-cols-2">
@@ -681,7 +773,10 @@
 								{/if}
 							</div>
 							{#if pickerWarnings[`question:${q._id}`]}
-								<p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+								<p
+									class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+									role="status"
+								>
 									{pickerWarnings[`question:${q._id}`]}
 								</p>
 							{/if}
@@ -704,19 +799,24 @@
 								</div>
 
 								{#each q.options as o, oi (o._id)}
+									{@const oTarget: SlotTarget = { kind: 'option', qId: q._id, oId: o._id }}
+									{@const oKey = slotKey(oTarget)}
 									{@const isTargetO =
 										pickerTarget?.kind === 'option' &&
 										pickerTarget.qId === q._id &&
 										pickerTarget.oId === o._id}
 									<div
-										class="rounded-xl border p-3 transition {o.isCorrect
-											? 'border-success bg-success/10'
-											: isTargetO
-												? 'border-primary-400 bg-primary-50/40'
+										class="rounded-xl border p-3 transition {isTargetO
+											? 'border-violet-400 bg-violet-50 ring-2 ring-violet-200'
+											: o.isCorrect
+												? 'border-success bg-success/10'
 												: 'border-gray-200 bg-white'}"
 									>
 										<div class="flex items-center gap-2.5">
-											<label class="flex shrink-0 cursor-pointer items-center gap-1.5" title="ตั้งเป็นคำตอบที่ถูก">
+											<label
+												class="flex shrink-0 cursor-pointer items-center gap-1.5"
+												title="ตั้งเป็นคำตอบที่ถูก"
+											>
 												<input
 													type="radio"
 													name="correct-{q._id}"
@@ -743,16 +843,15 @@
 												class="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400"
 											/>
 
-											{#if o.media.length < MAX_OPTION_MEDIA}
-												<button
-													type="button"
-													onclick={() => openPicker({ kind: 'option', qId: q._id, oId: o._id })}
-													title="เพิ่มสื่อในตัวเลือก"
-													class="shrink-0 rounded-lg border border-primary-200 bg-white px-2.5 py-1.5 text-xs font-medium text-primary-600 transition hover:bg-primary-50"
-												>
-													+ สื่อ
-												</button>
-											{/if}
+											<button
+												type="button"
+												aria-expanded={chooserKey === oKey}
+												onclick={() => toggleChooser(oTarget)}
+												title={o.media.length ? 'เปลี่ยนสื่อในตัวเลือก' : 'เพิ่มสื่อในตัวเลือก'}
+												class="shrink-0 rounded-lg border border-primary-200 bg-white px-2.5 py-1.5 text-xs font-medium text-primary-600 transition hover:bg-primary-50"
+											>
+												{o.media.length ? 'เปลี่ยน' : '+ สื่อ'}
+											</button>
 
 											<button
 												type="button"
@@ -764,6 +863,13 @@
 												✕
 											</button>
 										</div>
+
+										{#if chooserKey === oKey}
+											<div class="mt-2.5">{@render mediaChooser(oTarget)}</div>
+										{/if}
+										{#if uploading[oKey]}
+											<div class="mt-2">{@render uploadingNote()}</div>
+										{/if}
 
 										{#if o.media.length > 0}
 											<div class="mt-2.5 grid gap-2 pl-8 sm:grid-cols-2">
@@ -792,11 +898,14 @@
 												{/each}
 											</div>
 										{/if}
-									{#if pickerWarnings[`option:${q._id}:${o._id}`]}
-										<p class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
-											{pickerWarnings[`option:${q._id}:${o._id}`]}
-										</p>
-									{/if}
+										{#if pickerWarnings[`option:${q._id}:${o._id}`]}
+											<p
+												class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+												role="status"
+											>
+												{pickerWarnings[`option:${q._id}:${o._id}`]}
+											</p>
+										{/if}
 									</div>
 								{/each}
 							</div>
@@ -812,7 +921,11 @@
 									maxlength={MAX_EXPLANATION}
 									value={q.explanation}
 									oninput={(e) =>
-										updateQuestionField(q._id, 'explanation', (e.target as HTMLTextAreaElement).value)}
+										updateQuestionField(
+											q._id,
+											'explanation',
+											(e.target as HTMLTextAreaElement).value
+										)}
 									placeholder="อธิบายเพิ่มเติมหลังผู้เล่นตอบข้อนี้..."
 									class="resize-none rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
 								></textarea>
@@ -833,7 +946,9 @@
 				{/if}
 
 				<!-- Submit bar -->
-				<div class="sticky bottom-3 z-20 flex flex-col gap-2 rounded-2xl border border-primary-100 bg-white/95 p-4 shadow-lg backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
+				<div
+					class="sticky bottom-3 z-20 flex flex-col gap-2 rounded-2xl border border-primary-100 bg-white/95 p-4 shadow-lg backdrop-blur-md sm:flex-row sm:items-center sm:justify-between"
+				>
 					<div class="min-w-0 text-sm">
 						{#if $quizCreateStore.submitError}
 							<p class="font-medium text-red-600" role="alert">{$quizCreateStore.submitError}</p>
@@ -851,11 +966,13 @@
 						</button>
 						<button
 							type="submit"
-							disabled={$quizCreateStore.submitting}
+							disabled={$quizCreateStore.submitting || isUploading}
 							class="flex items-center justify-center gap-2 rounded-xl bg-primary-500 px-7 py-2.5 text-sm font-semibold text-white shadow-[0_4px_0_var(--color-primary-600)] transition hover:bg-primary-400 active:translate-y-[2px] active:shadow-[0_2px_0_var(--color-primary-600)] disabled:cursor-not-allowed disabled:opacity-50"
 						>
 							{#if $quizCreateStore.submitting}
-								<span class="h-4 w-4 animate-spin rounded-full border-2 border-white/60 border-t-white"></span>
+								<span
+									class="h-4 w-4 animate-spin rounded-full border-2 border-white/60 border-t-white"
+								></span>
 								กำลังบันทึก...
 							{:else}
 								{isEditMode ? 'บันทึกการแก้ไข' : 'สร้างเกม Quiz'}
@@ -868,8 +985,8 @@
 	</div>
 {/if}
 
-<!-- Overlay MediaPicker (used on narrow screens, for cover selection, and for guests) -->
-{#if pickerTarget && (!showDock || pickerTarget.kind === 'cover')}
+<!-- Overlay MediaPicker (narrow screens and guests; wide screens use the docked panel) -->
+{#if pickerTarget && !showDock}
 	<MediaPicker
 		title={pickerTitle}
 		acceptedKinds={pickerKinds}
@@ -881,7 +998,8 @@
 				? 'quiz-option'
 				: 'quiz-question'}
 		{usedUrls}
+		{tabRequest}
 		onConfirm={onOverlayConfirm}
-		onCancel={() => (pickerTarget = null)}
+		onCancel={closePicker}
 	/>
 {/if}

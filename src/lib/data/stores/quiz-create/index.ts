@@ -39,7 +39,7 @@ export interface QuizQuestionDraft {
 	dbId?: number;
 	questionText: string;
 	explanation: string;
-	timeLimit: string; // empty string = use game default
+	timeLimit: string; // empty string = unlimited
 	media: QuizMediaDraft[];
 	options: QuizOptionDraft[];
 }
@@ -53,10 +53,8 @@ export interface QuizCreateState {
 	thumbnailStatus: 'idle' | 'uploading' | 'done' | 'error';
 	thumbnailError: string;
 	thumbnailPosition: { x: number; y: number };
-	defaultTimeLimit: string; // empty string = unlimited
 	shuffleQuestions: boolean;
 	shuffleOptions: boolean;
-	showExplanation: boolean;
 	questions: QuizQuestionDraft[];
 	loadingEdit: boolean;
 	loadError: string;
@@ -108,10 +106,8 @@ function initialState(): QuizCreateState {
 		thumbnailStatus: 'idle',
 		thumbnailError: '',
 		thumbnailPosition: { x: 50, y: 50 },
-		defaultTimeLimit: '',
 		shuffleQuestions: false,
 		shuffleOptions: false,
-		showExplanation: true,
 		questions: [makeQuestion()],
 		loadingEdit: false,
 		loadError: '',
@@ -157,10 +153,8 @@ export async function loadQuizEdit(id: number) {
 				x: doc.thumbnailPositionX ?? 50,
 				y: doc.thumbnailPositionY ?? 50
 			},
-			defaultTimeLimit: doc.defaultTimeLimit != null ? String(doc.defaultTimeLimit) : '',
 			shuffleQuestions: doc.shuffleQuestions,
 			shuffleOptions: doc.shuffleOptions,
-			showExplanation: doc.showExplanation,
 			questions: doc.questions.map((q) => ({
 				_id: crypto.randomUUID(),
 				dbId: q.id,
@@ -254,6 +248,10 @@ export function removeQuizThumbnail() {
 	}));
 }
 
+export function updateQuizThumbnailPosition(x: number, y: number) {
+	quizCreateStore.update((s) => ({ ...s, thumbnailPosition: { x, y } }));
+}
+
 // ── Questions CRUD ───────────────────────────────────────────────────────────
 export function addQuestion() {
 	quizCreateStore.update((s) => {
@@ -315,23 +313,13 @@ export function updateQuestionField<K extends keyof QuizQuestionDraft>(
 	}));
 }
 
-export function addMediaToQuestion(qId: string, items: IMediaItem[]): string | null {
-	let warning: string | null = null;
+/** Puts the picked media in the question, replacing what it holds. */
+export function addMediaToQuestion(qId: string, items: IMediaItem[]) {
+	const media = items.slice(0, MAX_QUESTION_MEDIA).map(mediaItemToDraft);
 	quizCreateStore.update((s) => ({
 		...s,
-		questions: s.questions.map((q) => {
-			if (q._id !== qId) return q;
-			const room = MAX_QUESTION_MEDIA - q.media.length;
-			if (room <= 0) {
-				warning = `คำถามนี้ใส่สื่อครบ ${MAX_QUESTION_MEDIA} รายการแล้ว`;
-				return q;
-			}
-			const toAdd = items.slice(0, room).map(mediaItemToDraft);
-			if (items.length > room) warning = `เพิ่มได้เพียง ${room} รายการ (สูงสุด ${MAX_QUESTION_MEDIA} รายการต่อข้อ)`;
-			return { ...q, media: [...q.media, ...toAdd] };
-		})
+		questions: s.questions.map((q) => (q._id === qId ? { ...q, media } : q))
 	}));
-	return warning;
 }
 
 export function removeQuestionMedia(qId: string, mediaDraftId: string) {
@@ -403,29 +391,17 @@ export function updateOptionText(qId: string, oId: string, text: string) {
 	}));
 }
 
-export function addMediaToOption(qId: string, oId: string, items: IMediaItem[]): string | null {
-	let warning: string | null = null;
+/** Puts the picked media in the option, replacing what it holds. */
+export function addMediaToOption(qId: string, oId: string, items: IMediaItem[]) {
+	const media = items.slice(0, MAX_OPTION_MEDIA).map(mediaItemToDraft);
 	quizCreateStore.update((s) => ({
 		...s,
-		questions: s.questions.map((q) => {
-			if (q._id !== qId) return q;
-			return {
-				...q,
-				options: q.options.map((o) => {
-					if (o._id !== oId) return o;
-					const room = MAX_OPTION_MEDIA - o.media.length;
-					if (room <= 0) {
-						warning = `ตัวเลือกใส่สื่อครบ ${MAX_OPTION_MEDIA} รายการแล้ว`;
-						return o;
-					}
-					const toAdd = items.slice(0, room).map(mediaItemToDraft);
-					if (items.length > room) warning = `เพิ่มได้เพียง ${room} รายการ (สูงสุด ${MAX_OPTION_MEDIA} รายการต่อตัวเลือก)`;
-					return { ...o, media: [...o.media, ...toAdd] };
-				})
-			};
-		})
+		questions: s.questions.map((q) =>
+			q._id === qId
+				? { ...q, options: q.options.map((o) => (o._id === oId ? { ...o, media } : o)) }
+				: q
+		)
 	}));
-	return warning;
 }
 
 export function removeOptionMedia(qId: string, oId: string, mediaDraftId: string) {
@@ -457,7 +433,8 @@ export function validateQuestion(q: QuizQuestionDraft): string[] {
 	const errs: string[] = [];
 	const text = q.questionText.trim();
 	if (!text && q.media.length === 0) errs.push('ต้องมีข้อความคำถามหรือสื่ออย่างน้อย 1 อย่าง');
-	if (text.length > MAX_QUESTION_TEXT) errs.push(`ข้อความคำถามยาวเกิน ${MAX_QUESTION_TEXT} ตัวอักษร`);
+	if (text.length > MAX_QUESTION_TEXT)
+		errs.push(`ข้อความคำถามยาวเกิน ${MAX_QUESTION_TEXT} ตัวอักษร`);
 	if (q.explanation.trim().length > MAX_EXPLANATION) {
 		errs.push(`คำอธิบายเฉลยยาวเกิน ${MAX_EXPLANATION} ตัวอักษร`);
 	}
@@ -496,11 +473,6 @@ export async function submitQuiz(editId: number | null) {
 		quizCreateStore.update((st) => ({ ...st, submitError: 'กรุณารอให้อัปโหลดภาพปกเสร็จก่อน' }));
 		return;
 	}
-	const defaultTimeErr = validateTimeStr(s.defaultTimeLimit, 'เวลาเริ่มต้น');
-	if (defaultTimeErr) {
-		quizCreateStore.update((st) => ({ ...st, submitError: defaultTimeErr }));
-		return;
-	}
 	const firstBadIdx = s.questions.findIndex((q) => validateQuestion(q).length > 0);
 	if (firstBadIdx !== -1) {
 		quizCreateStore.update((st) => ({
@@ -522,10 +494,8 @@ export async function submitQuiz(editId: number | null) {
 		thumbnailUrl: s.thumbnailUrl || null,
 		thumbnailPositionX: s.thumbnailPosition.x,
 		thumbnailPositionY: s.thumbnailPosition.y,
-		defaultTimeLimit: s.defaultTimeLimit.trim() ? Number(s.defaultTimeLimit.trim()) : null,
 		shuffleQuestions: s.shuffleQuestions,
 		shuffleOptions: s.shuffleOptions,
-		showExplanation: s.showExplanation,
 		creatorToken,
 		questions: s.questions.map((q) => ({
 			id: q.dbId,

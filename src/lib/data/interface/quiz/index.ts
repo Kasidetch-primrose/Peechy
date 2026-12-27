@@ -30,10 +30,8 @@ export interface IQuizSaveInput {
 	thumbnailUrl?: string | null;
 	thumbnailPositionX?: number;
 	thumbnailPositionY?: number;
-	defaultTimeLimit?: number | null;
 	shuffleQuestions?: boolean;
 	shuffleOptions?: boolean;
-	showExplanation?: boolean;
 	questions: IQuizQuestionInput[];
 	creatorToken?: string;
 }
@@ -76,10 +74,8 @@ export interface IQuizEditDoc {
 	thumbnailPositionX: number | null;
 	thumbnailPositionY: number | null;
 	creatorId: number | null;
-	defaultTimeLimit: number | null;
 	shuffleQuestions: boolean;
 	shuffleOptions: boolean;
-	showExplanation: boolean;
 	questions: IQuizQuestionEdit[];
 }
 

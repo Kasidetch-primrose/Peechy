@@ -15,7 +15,7 @@
   only see upload / record / paste-YouTube actions.
 -->
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import MediaService, { MAX_AUDIO_BYTES } from '$lib/data/services/media';
@@ -43,6 +43,8 @@
 		uploadPurpose = 'reveal',
 		acceptedKinds = ['image', 'gif'],
 		refreshKey = 0,
+		tabRequest = null,
+		focused = false,
 		labels = {},
 		onPick,
 		onCancelTarget,
@@ -66,6 +68,10 @@
 		acceptedKinds?: LibraryKind[];
 		/** Docked: change it when files were uploaded elsewhere on the page, to show them. */
 		refreshKey?: number;
+		/** Set to a new object to show that tab. */
+		tabRequest?: { tab: Tab } | null;
+		/** Docked: tint the panel while it is picking for one particular slot. */
+		focused?: boolean;
 		/** Wording for pages other than the Reveal builder. */
 		labels?: { pick?: string; subtitle?: string; used?: string; slotBanner?: string };
 		onPick?: (item: IMediaItem) => void;
@@ -103,7 +109,7 @@
 	const isMultiTab = $derived(availableTabs.length > 1);
 	const mediaPurpose = $derived(uploadPurpose === 'game-thumbnail' ? 'game-thumbnail' : uploadPurpose);
 
-	let activeTab = $state<Tab>('image');
+	let activeTab = $state<Tab>(untrack(() => tabRequest?.tab) ?? 'image');
 	let imageFilter = $state<ImageFilter>('all');
 
 	$effect(() => {
@@ -227,6 +233,11 @@
 		}
 	}
 
+	$effect(() => {
+		const request = tabRequest;
+		if (request) untrack(() => switchTab(request.tab));
+	});
+
 	function setImageFilter(next: ImageFilter) {
 		if (imageFilter === next) return;
 		imageFilter = next;
@@ -249,7 +260,10 @@
 			return;
 		}
 		lastRefreshKey = key;
-		refreshNewest(activeTab);
+		// Tabs not opened yet load fresh anyway.
+		untrack(() => {
+			for (const tab of availableTabs) if (tabStates[tab].loaded) refreshNewest(tab);
+		});
 	});
 
 	function loadWhenVisible(node: HTMLElement) {
@@ -1106,7 +1120,12 @@
 {/snippet}
 
 {#if docked}
-	<section class="flex h-full flex-col bg-white/90 backdrop-blur-md" aria-label={headingLabel}>
+	<section
+		class="flex h-full flex-col backdrop-blur-md transition-colors {focused
+			? 'bg-violet-100/95'
+			: 'bg-white/90'}"
+		aria-label={headingLabel}
+	>
 		<div class="flex shrink-0 items-start justify-between gap-3 px-5 pt-5 pb-3">
 			<div class="min-w-0">
 				<h2 class="text-base font-semibold text-gray-900">{headingLabel}</h2>
@@ -1139,12 +1158,16 @@
 
 		{#if targetBanner}
 			<div
-				class="mx-4 mb-3 flex shrink-0 items-center justify-between gap-2 rounded-2xl bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700 ring-1 ring-primary-200"
+				class="mx-4 mb-3 flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs font-medium ring-1 {focused
+					? 'bg-violet-600 text-white ring-violet-600'
+					: 'bg-primary-50 text-primary-700 ring-primary-200'}"
 				role="status"
 				transition:fade={{ duration: 120 }}
 			>
 				<span>{targetBanner}</span>
-				<button type="button" onclick={onCancelTarget} class="shrink-0 rounded-full px-2 py-0.5 text-gray-500 hover:bg-white">
+				<button type="button" onclick={onCancelTarget} class="shrink-0 rounded-full px-2 py-0.5 hover:bg-white hover:text-gray-700 {focused
+					? 'text-violet-100'
+					: 'text-gray-500'}">
 					ยกเลิก
 				</button>
 			</div>

@@ -27,10 +27,10 @@ export const quizGames = pgTable(
 	{
 		gameId: integer('game_id').primaryKey(),
 		gameType: varchar('game_type', { length: 32 }).default('quiz').notNull(),
-		defaultTimeLimit: integer('default_time_limit'), // seconds; null = unlimited
+		defaultTimeLimit: integer('default_time_limit'), // unused: the game-wide default was removed
 		shuffleQuestions: boolean('shuffle_questions').default(false).notNull(),
 		shuffleOptions: boolean('shuffle_options').default(false).notNull(),
-		showExplanation: boolean('show_explanation').default(true).notNull(),
+		showExplanation: boolean('show_explanation').default(true).notNull(), // unused: an explanation is always shown
 		createdAt: timestamp('created_at').defaultNow().notNull()
 	},
 	(t) => [
@@ -50,7 +50,7 @@ export const quizQuestions = pgTable(
 		gameId: integer('game_id').notNull(),
 		questionText: text('question_text'),
 		explanation: text('explanation'),
-		timeLimit: integer('time_limit'), // seconds; null = use game default
+		timeLimit: integer('time_limit'), // seconds; null = unlimited
 		orderIndex: integer('order_index').default(0).notNull()
 	},
 	(t) => [
