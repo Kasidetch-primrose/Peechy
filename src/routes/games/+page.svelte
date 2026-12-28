@@ -49,7 +49,7 @@
 				? {
 						title: 'เปิดป้ายทายภาพ',
 						subtitle: 'เลือกเกมที่คุณอยากเล่น หรือสร้างเกมของคุณเอง',
-						href: '/game/create?type=reveal',
+						href: '/game/create/reveal',
 						cta: 'สร้างเกม',
 						ctaIcon: '🎮',
 						bgIcon: '🖼️'

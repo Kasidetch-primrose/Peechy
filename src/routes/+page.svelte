@@ -22,6 +22,9 @@
 	let gamesLoading = $state(true);
 	let games = $state<IGame[]>([]);
 
+	let quizzesLoading = $state(true);
+	let quizzes = $state<IGame[]>([]);
+
 	let artworksLoading = $state(true);
 	let artworksError = $state(false);
 	let artworks = $state<IArtworkCard[]>([]);
@@ -41,19 +44,23 @@
 		return '';
 	}
 
+	// Both game sections follow the same CMS counts.
 	$effect(() => {
 		const limit = fetchCount(gamesLimit);
 		if (limit === 0) return;
+		const viewerUserId = $authUserStore.user?.id;
 		gamesLoading = true;
-		GameService.paginate({ viewerUserId: $authUserStore.user?.id }, 1, limit)
+		quizzesLoading = true;
+		GameService.paginate({ viewerUserId, type: 'reveal' }, 1, limit)
 			.then((res) => {
-				if (res.status === 'success') {
-					games = res.docs;
-				}
+				if (res.status === 'success') games = res.docs;
 			})
-			.finally(() => {
-				gamesLoading = false;
-			});
+			.finally(() => (gamesLoading = false));
+		GameService.paginate({ viewerUserId, type: 'quiz' }, 1, limit)
+			.then((res) => {
+				if (res.status === 'success') quizzes = res.docs;
+			})
+			.finally(() => (quizzesLoading = false));
 	});
 
 	onMount(async () => {
@@ -85,6 +92,39 @@
 	</div>
 {/snippet}
 
+{#snippet gameSection(
+	id: string,
+	title: string,
+	href: string,
+	list: IGame[],
+	loading: boolean,
+	emptyIcon: string,
+	spacing: string
+)}
+	<section {id} class="mx-auto max-w-6xl px-lg {spacing} pb-xl {sectionVisibility(gamesLimit)}">
+		{@render sectionHeader(title, href)}
+
+		{#if loading}
+			<div class="grid grid-cols-2 gap-3 sm:gap-lg lg:grid-cols-3">
+				{#each { length: fetchCount(gamesLimit) } as _, i}
+					<div class={visibility(i, gamesLimit)}><GameCardSkeleton /></div>
+				{/each}
+			</div>
+		{:else if list.length === 0}
+			<div class="flex flex-col items-center gap-md py-2xl text-center">
+				<span class="text-5xl">{emptyIcon}</span>
+				<p class="text-gray-700">ยังไม่มีเกม</p>
+			</div>
+		{:else}
+			<div class="grid grid-cols-2 gap-3 sm:gap-lg lg:grid-cols-3">
+				{#each list as game, i (game.id)}
+					<div class={visibility(i, gamesLimit)}><GameCard {game} compact /></div>
+				{/each}
+			</div>
+		{/if}
+	</section>
+{/snippet}
+
 <main class="animate-game-enter min-h-screen bg-transparent">
 	<!-- ! ! HomeHeader -->
 	<!-- ! ! <HomeHeader /> -->
@@ -92,30 +132,26 @@
 	<!-- ! ! Announcements (managed in /admin) -->
 	<HomeAnnouncements />
 
-	<!-- ! ! Games section -->
+	<!-- ! ! Game sections: one per game type -->
 	{#if fetchCount(gamesLimit) > 0}
-		<section id="games" class="mx-auto max-w-6xl px-lg pt-2xl pb-xl {sectionVisibility(gamesLimit)}">
-			{@render sectionHeader('เปิดป้ายทายภาพ', '/games')}
-
-			{#if gamesLoading}
-				<div class="grid grid-cols-2 gap-3 sm:gap-lg lg:grid-cols-3">
-					{#each { length: fetchCount(gamesLimit) } as _, i}
-						<div class={visibility(i, gamesLimit)}><GameCardSkeleton /></div>
-					{/each}
-				</div>
-			{:else if games.length === 0}
-				<div class="flex flex-col items-center gap-md py-2xl text-center">
-					<span class="text-5xl">🖼️</span>
-					<p class="text-gray-700">ยังไม่มีเกม</p>
-				</div>
-			{:else}
-				<div class="grid grid-cols-2 gap-3 sm:gap-lg lg:grid-cols-3">
-					{#each games as game, i (game.id)}
-						<div class={visibility(i, gamesLimit)}><GameCard {game} compact /></div>
-					{/each}
-				</div>
-			{/if}
-		</section>
+		{@render gameSection(
+			'games',
+			'เปิดป้ายทายภาพ',
+			'/games?type=reveal',
+			games,
+			gamesLoading,
+			'🖼️',
+			'pt-2xl'
+		)}
+		{@render gameSection(
+			'quizzes',
+			'Quiz ตอบคำถาม',
+			'/games?type=quiz',
+			quizzes,
+			quizzesLoading,
+			'💡',
+			'pt-xl'
+		)}
 	{/if}
 
 	<!-- ! ! Artworks section -->

@@ -199,8 +199,8 @@ interface IQuizSaveInput {
 |---|---|
 | `/game/create` | หน้าแรกเพิ่มตัวเลือกประเภท: **เปิดป้ายทายภาพ** / **ตอบคำถาม** (ถ้ามี `?id=` แล้วเกมเป็น quiz → redirect ไป `/game/create/quiz?id=`) |
 | `/game/create/quiz` | Quiz Builder (store ใหม่ `quizCreateStore`) |
-| `/game/detail/[id]` | ใช้หน้าเดิม · ตามด้วย `type`: ปุ่มเล่นไป `/game/quiz/[id]`, ปุ่มแก้ไปหน้า builder ตามชนิด, ส่วนแสดงรูปรอบ (reveal) ซ่อนสำหรับ quiz → แสดงจำนวนข้อแทน |
-| `/game/quiz/[id]` | หน้าเล่น Quiz (store ใหม่ `quizPlayStore`) |
+| `/game/detail/[id]` | ใช้หน้าเดิม · ตามด้วย `type`: ปุ่มเล่นไป `/game/play/quiz/[id]`, ปุ่มแก้ไปหน้า builder ตามชนิด, ส่วนแสดงรูปรอบ (reveal) ซ่อนสำหรับ quiz → แสดงจำนวนข้อแทน |
+| `/game/play/quiz/[id]` | หน้าเล่น Quiz (store ใหม่ `quizPlayStore`) |
 | `GameCard` | badge ชนิดเกม |
 | `/games` | ตัวกรองชนิดเกม (`type` param ใน paginate) |
 
@@ -217,7 +217,7 @@ Builder (การ์ดคำถาม): ข้อความ · แถบส�
 | 2 ✅ | MediaPicker แท็บ รูปภาพ/เสียง/YouTube · AudioRecorder · MediaRenderer (Image/Audio/YouTube) | เลือก/อัด/preview เสียงและ YouTube ได้ใน picker · builder reveal เดิมไม่เปลี่ยน |
 | 3 ✅ | Migration 0014 (quiz tables + `games_type_check`) · Drizzle models · `logic/quiz` · API แก้เกม | สร้าง/แก้/อ่านเกม quiz ผ่าน API ได้ทั้ง guest และ user |
 | 4 ✅ | หน้าเลือกประเภท + `/game/create/quiz` | สร้าง quiz ครบทุกแบบสื่อจากหน้าเว็บ |
-| 5 ✅ | Session API + `/game/quiz/[id]` + หน้าสรุป · detail/GameCard/games รองรับ type | เล่นจบเกม คะแนนถูก กันโกงตามหัวข้อ 3 |
+| 5 ✅ | Session API + `/game/play/quiz/[id]` + หน้าสรุป · detail/GameCard/games รองรับ type | เล่นจบเกม คะแนนถูก กันโกงตามหัวข้อ 3 |
 | 6 (ภายหลัง) | Speed bonus · Leaderboard · สถิติรายข้อ · Duplicate quiz · Multiplayer quiz · Video upload · transcode เสียงเป็น m4a · GC ไฟล์ R2 ที่ไม่มีใครใช้ | — |
 
 Phase 1–2 ไม่แตะเกม Reveal เลยนอกจาก default ของ picker/API ที่คงพฤติกรรมเดิมไว้

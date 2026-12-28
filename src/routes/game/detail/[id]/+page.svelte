@@ -120,7 +120,7 @@
 				{#if $isCreatorStore}
 					<div class="flex items-center gap-2">
 						<a
-							href={game.type === 'quiz' ? `/game/create/quiz?id=${game.id}` : `/game/create?id=${game.id}`}
+							href={game.type === 'quiz' ? `/game/create/quiz?id=${game.id}` : `/game/create/reveal?id=${game.id}`}
 							class="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:border-primary-400 hover:text-primary-600"
 						>
 							<svg
@@ -343,7 +343,7 @@
 			<div class="mt-3 flex shrink-0 flex-wrap gap-3">
 				{#if game.type === 'quiz'}
 					<button
-						onclick={() => goto(`/game/quiz/${game!.id}`)}
+						onclick={() => goto(`/game/play/quiz/${game!.id}`)}
 						disabled={(game.questionCount ?? 0) === 0}
 						class="rounded-xl bg-primary-500 px-8 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 					>
@@ -351,7 +351,7 @@
 					</button>
 				{:else}
 					<button
-						onclick={() => goto(`/game/play/${game!.id}`)}
+						onclick={() => goto(`/game/play/reveal/${game!.id}`)}
 						disabled={images.length === 0}
 						class="rounded-xl bg-primary-500 px-8 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 					>

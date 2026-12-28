@@ -22,8 +22,6 @@ Users can create games, set hints, publish, and browse other games.
 | Fuzzy Match | Fuse.js (threshold 0.35) for guess checking |
 | Build | Vite 7; schema in Drizzle, migrations 0008+ run as `scripts/migrate-00xx-*.mjs` |
 
-> ⚠️ **Pending migrations (not yet applied to the real DB):** `scripts/migrate-0013-media-audio.mjs` (media: audio / quiz / YouTube) and `scripts/migrate-0014-quiz.mjs` (quiz tables + `games_type_check`) — must run before deploying. Dry run first, then `--apply`. Remove this line once applied.
-
 ## Project Structure
 
 ```
@@ -33,9 +31,9 @@ src/
     games/                        # Browse/search games
     auth/                         # login, register, otp, oauth-callback, forget-password
     game/
-      create/                     # Multi-image game builder (uses MediaPicker)
+      create/                     # Game type chooser; create/reveal (multi-image builder), create/quiz
       detail/[id]/                # Game overview + images
-      play/[id]/                  # Single-player gameplay
+      play/reveal/[id]/           # Single-player gameplay; play/quiz/[id] for quizzes
       multiplayer/                # Create room; lobby/[code], play/[code], result/[code]
       draw/                       # Draw Together; draw/[code]
     artworks/                     # Published Draw Together gallery
@@ -118,7 +116,7 @@ Full write-up of upload / media / multiplayer data: `docs/context-upload-media-m
 
 ## Gameplay Flow
 
-1. Player opens `/game/play/[id]` → `gamePlayStore.loadGame()` creates a session
+1. Player opens `/game/play/reveal/[id]` → `gamePlayStore.loadGame()` creates a session
 2. Reveal tiles one at a time (N×N grid), can undo
 3. Hints available per image (cost score)
 4. Submit guess → exact match or fuzzy (Fuse.js 0.35 threshold) → correct/close/wrong

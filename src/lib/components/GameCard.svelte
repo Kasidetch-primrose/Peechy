@@ -155,23 +155,54 @@
 			class="absolute inset-x-0 bottom-[7.2rem] {compact ? 'max-sm:bottom-[4.25rem] max-sm:h-10' : ''} z-1 h-16 bg-gradient-to-b from-transparent to-black/28"
 		></div>
 
-		<!-- Game type / difficulty badge -->
-		{#if game.type === 'quiz'}
+		<!-- Game type (always), then difficulty. Each type has its own colour and icon. -->
+		<div
+			class="absolute top-3 right-14 left-3 z-10 flex flex-wrap items-center gap-1.5 {compact
+				? 'max-sm:top-2 max-sm:left-2 max-sm:gap-1'
+				: ''}"
+		>
 			<span
-				class="absolute top-3 left-3 z-10 rounded-full border border-primary-300/70 bg-primary-500/90 px-[0.65rem] py-[0.2rem] text-[0.68rem] font-bold tracking-wide text-white shadow-sm backdrop-blur-md"
+				class="inline-flex items-center gap-1 rounded-full border-2 border-white py-1 pr-2.5 pl-2 text-xs font-bold whitespace-nowrap text-white shadow-[0_3px_10px_rgba(0,0,0,0.28)] {compact
+					? 'max-sm:py-0.5 max-sm:pr-2 max-sm:pl-1.5 max-sm:text-[0.65rem]'
+					: ''} {game.type === 'quiz' ? 'bg-[#7c4ddb]' : 'bg-[#0f8f7e]'}"
 			>
-				Quiz
+				<svg
+					viewBox="0 0 24 24"
+					class="h-3.5 w-3.5 {compact ? 'max-sm:h-3 max-sm:w-3' : ''}"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2.4"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					{#if game.type === 'quiz'}
+						<path d="M9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.2-1.5 2.4" />
+						<path d="M12 18.5v.01" />
+					{:else}
+						<!-- a picture half hidden behind tiles -->
+						<rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
+						<rect x="13" y="3" width="8" height="8" rx="1.5" />
+						<rect x="3" y="13" width="8" height="8" rx="1.5" />
+						<rect x="13" y="13" width="8" height="8" rx="1.5" fill="currentColor" />
+					{/if}
+				</svg>
+				{game.type === 'quiz' ? 'ควิซ' : 'เปิดป้าย'}
 			</span>
-		{:else if game.difficulty}
-			<span
-				class="absolute top-3 left-3 z-10 rounded-full px-[0.6rem] py-[0.2rem] text-[0.68rem] font-bold tracking-wide backdrop-blur-md"
-				style="background: {DIFFICULTY_COLOR[difficultyKey] ??
-					'#9ca3af'}22; color: {DIFFICULTY_COLOR[difficultyKey] ??
-					'#6b7280'}; border: 1px solid {DIFFICULTY_COLOR[difficultyKey] ?? '#9ca3af'}55;"
-			>
-				{DIFFICULTY_LABEL[difficultyKey] ?? game.difficulty}
-			</span>
-		{/if}
+			{#if game.type !== 'quiz' && game.difficulty}
+				<span
+					class="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-1 text-[0.68rem] font-bold whitespace-nowrap text-gray-900 shadow-sm {compact
+						? 'max-sm:px-1.5 max-sm:py-0.5 max-sm:text-[0.6rem]'
+						: ''}"
+				>
+					<span
+						class="h-2 w-2 rounded-full"
+						style="background: {DIFFICULTY_COLOR[difficultyKey] ?? '#9ca3af'}"
+					></span>
+					{DIFFICULTY_LABEL[difficultyKey] ?? game.difficulty}
+				</span>
+			{/if}
+		</div>
 
 		<!-- Glass panel -->
 		<div
