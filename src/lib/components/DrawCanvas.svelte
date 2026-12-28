@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import MultiplayerService from '$lib/data/services/multiplayer';
 	import DrawingService from '$lib/data/services/multiplayer/drawing';
+	import { floodFill } from '$lib/utils/flood-fill';
 	import {
 		DRAW_RATIO_VALUE,
 		type DrawRatio,
@@ -129,36 +130,60 @@
 		return Math.min(1, Math.max(0, n));
 	}
 
+	// 5 decimals = 1/60 of a world pixel: invisible, and a third of the bytes of a full float.
+	// Rounded before we draw it ourselves, so every screen works from the same numbers.
+	const roundCoord = (n: number) => Math.round(clamp01(n) * 1e5) / 1e5;
+
 	function toNormalizedPoint(clientX: number, clientY: number): IPoint {
 		const rect = canvasEl.getBoundingClientRect();
 		return {
-			x: rect.width > 0 ? clamp01((clientX - rect.left) / rect.width) : 0,
-			y: rect.height > 0 ? clamp01((clientY - rect.top) / rect.height) : 0
+			x: rect.width > 0 ? roundCoord((clientX - rect.left) / rect.width) : 0,
+			y: rect.height > 0 ? roundCoord((clientY - rect.top) / rect.height) : 0
 		};
 	}
 
-	// Last rendered (pixel-space) point per in-flight stroke id, so new
-	// points can be drawn as short line segments instead of redrawing
-	// everything.
-	const lastPoint = new Map<string, IPoint>();
+	// Last rendered (pixel-space) point of our own in-flight stroke, so new points can be
+	// drawn as short line segments instead of redrawing everything.
+	let lastPoint: IPoint | null = null;
 
 	let activeStrokeId: string | null = null;
 	let activeStroke: IStroke | null = null;
 	let pendingPoints: IPoint[] = [];
-	let rafHandle: number | null = null;
+	// Pointer moves shorter than this (world pixels) add nothing visible: skip them. The latest
+	// skipped one is kept so the line still ends exactly where the pointer was lifted.
+	const MIN_MOVE = 2;
+	let skippedPoint: IPoint | null = null;
+	let flushTimer: ReturnType<typeof setTimeout> | null = null;
 	let resizeObserver: ResizeObserver | null = null;
 
 	function ensureWorld() {
 		const h = Math.round(WORLD_W / DRAW_RATIO_VALUE[ratio]);
 		if (world && worldH === h) return;
-		world = document.createElement('canvas');
-		world.width = WORLD_W;
-		world.height = h;
 		worldH = h;
-		wctx = world.getContext('2d', { willReadFrequently: true })!;
-		wctx.lineCap = 'round';
-		wctx.lineJoin = 'round';
+		({ canvas: world, ctx: wctx } = newLayer());
+		checkpoints = [];
+		sparePool = [];
+		builder = null;
 		worldRendered = false;
+	}
+
+	// An offscreen canvas of the world's size.
+	type Layer = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
+	function newLayer(): Layer {
+		const canvas = document.createElement('canvas');
+		canvas.width = WORLD_W;
+		canvas.height = worldH;
+		const c = canvas.getContext('2d', { willReadFrequently: true })!;
+		c.lineCap = 'round';
+		c.lineJoin = 'round';
+		return { canvas, ctx: c };
+	}
+
+	// Make `to` an exact copy of `from` (or blank).
+	function copyLayer(from: HTMLCanvasElement | null, to: CanvasRenderingContext2D) {
+		to.globalCompositeOperation = 'source-over';
+		to.clearRect(0, 0, WORLD_W, worldH);
+		if (from) to.drawImage(from, 0, 0);
 	}
 
 	type WorldRect = { x0: number; y0: number; x1: number; y1: number };
@@ -208,12 +233,10 @@
 		});
 	}
 
-	let batching = false; // true while redrawAll replays: it shows the result once at the end
+	let batching = false; // true while strokes are replayed: the result is shown once at the end
 
 	// The world is transparent where nothing is drawn, so destination-out erases back to plain paper.
-	function drawDot(point: IPoint, stroke: Pick<IStroke, 'color' | 'width' | 'erase'>) {
-		ensureWorld();
-		const c = wctx!;
+	function drawDot(point: IPoint, stroke: Pick<IStroke, 'color' | 'width' | 'erase'>, c = wctx!) {
 		const radius = toPixelWidth(stroke.width) / 2;
 		c.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
 		c.beginPath();
@@ -225,9 +248,12 @@
 		}
 	}
 
-	function drawSegment(from: IPoint, to: IPoint, stroke: Pick<IStroke, 'color' | 'width' | 'erase'>) {
-		ensureWorld();
-		const c = wctx!;
+	function drawSegment(
+		from: IPoint,
+		to: IPoint,
+		stroke: Pick<IStroke, 'color' | 'width' | 'erase'>,
+		c = wctx!
+	) {
 		const lineWidth = toPixelWidth(stroke.width);
 		c.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
 		c.beginPath();
@@ -247,204 +273,234 @@
 		}
 	}
 
-	// Max per-channel difference (0-255), as seen over white paper, from the clicked
-	// pixel that still counts as "the same area".
-	const FILL_TOLERANCE = 64;
-	// Lines this close (in world pixels) to each other count as touching while the fill spreads,
-	// so a hairline gap in an outline doesn't let the colour run out over the whole paper.
-	const GAP_CLOSE = 2;
-
-	function hexToRgb(hex: string): [number, number, number] {
-		const value = parseInt(hex.replace('#', '').slice(0, 6), 16);
-		return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+	function applyFill(pixel: IPoint, fillColor: string, c = wctx!) {
+		const changed = floodFill(c, WORLD_W, worldH, pixel.x, pixel.y, fillColor);
+		if (changed && !batching) markDirty(changed);
 	}
 
-	// dst[i] = 1 iff every src pixel within `r` along the axis is 1 (erode) — or, with
-	// `grow`, iff ANY of them is 1 (dilate). `step`/`len`/`lines`/`lineStep` describe the axis.
-	function slide(
-		src: Uint8Array,
-		dst: Uint8Array,
-		len: number,
-		lines: number,
-		step: number,
-		lineStep: number,
-		r: number,
-		grow: boolean
-	) {
-		for (let line = 0; line < lines; line++) {
-			const base = line * lineStep;
-			// count of pixels that "decide" the answer inside the window: zeros when eroding, ones when dilating
-			const decisive = grow ? 1 : 0;
-			let count = 0;
-			for (let k = 0; k <= Math.min(r, len - 1); k++) if (src[base + k * step] === decisive) count++;
-			for (let x = 0; x < len; x++) {
-				dst[base + x * step] = grow ? (count > 0 ? 1 : 0) : count === 0 ? 1 : 0;
-				const add = x + r + 1;
-				const drop = x - r;
-				if (add < len && src[base + add * step] === decisive) count++;
-				if (drop >= 0 && src[base + drop * step] === decisive) count--;
+	function renderStroke(stroke: IStroke, c: CanvasRenderingContext2D) {
+		const { points } = stroke;
+		if (points.length === 0) return;
+		if (stroke.fill) {
+			applyFill(toPixelPoint(points[0]), stroke.color, c);
+		} else if (points.length === 1) {
+			drawDot(toPixelPoint(points[0]), stroke, c);
+		} else {
+			for (let i = 1; i < points.length; i++) {
+				drawSegment(toPixelPoint(points[i - 1]), toPixelPoint(points[i]), stroke, c);
 			}
 		}
 	}
 
-	// Scanline flood fill on the world canvas. Pixels are compared as if composited over the
-	// white paper, so transparent canvas, erased areas and white ink all count as "paper".
-	//  1. Mark pixels close enough to the clicked colour as "open".
-	//  2. Shrink the open area by GAP_CLOSE so near-touching lines act as a wall, and spread
-	//     from the click through that shrunken area only.
-	//  3. Grow the result back by GAP_CLOSE (inside the open area) to meet the lines again.
-	//  4. Paint the colour UNDER the existing ink, so the soft edge of a line blends with the
-	//     new colour instead of being wiped out (thin outlines used to turn into dotted lines).
-	function applyFill(pixel: IPoint, fillColor: string) {
-		ensureWorld();
-		const w = WORLD_W;
-		const h = worldH;
-		const startX = Math.floor(pixel.x);
-		const startY = Math.floor(pixel.y);
-		if (startX < 0 || startY < 0 || startX >= w || startY >= h) return;
+	// ── Checkpoints ──────────────────────────────────────────────────────────
+	// Undo has to replay the drawing (ink can't be un-drawn), and replaying a room with many
+	// fills from the start froze every player's screen for seconds. So we keep a few pictures
+	// of "the first N strokes, replayed in order" and replay only what comes after one.
+	// They are always made by replaying, never copied from the live world: strokes drawn at the
+	// same moment reach each screen interleaved differently, and that must not get baked in.
+	type Checkpoint = Layer & { count: number; cost: number };
+	const MAX_CHECKPOINTS = 6; // ~8 MB each
+	const CHECKPOINT_SPACING = 25; // in cost units (roughly milliseconds of replay)
+	const QUIET_MS = 1500; // a stroke that got points this recently is probably still being drawn
+	let checkpoints: Checkpoint[] = []; // ascending by count
+	let sparePool: Layer[] = []; // canvases of dropped checkpoints, for reuse
+	let builder: Checkpoint | null = null; // replays ahead in the background to make new ones
+	let settleTimer: ReturnType<typeof setTimeout> | null = null;
+	const lastTouched = new Map<string, number>(); // remote stroke id -> when it last grew
 
-		const image = wctx!.getImageData(0, 0, w, h);
-		const data = image.data;
-		const [fillR, fillG, fillB] = hexToRgb(fillColor);
-		const n = w * h;
+	const strokeCost = (s: IStroke) => (s.fill ? 25 : s.points.length * 0.005);
 
-		const seedIndex = startY * w + startX;
-		const si = seedIndex * 4;
-		const seedAlpha = data[si + 3] / 255;
-		const seedR = data[si] * seedAlpha + 255 * (1 - seedAlpha);
-		const seedG = data[si + 1] * seedAlpha + 255 * (1 - seedAlpha);
-		const seedB = data[si + 2] * seedAlpha + 255 * (1 - seedAlpha);
-		if (
-			Math.abs(seedR - fillR) < 8 &&
-			Math.abs(seedG - fillG) < 8 &&
-			Math.abs(seedB - fillB) < 8
-		) {
-			return; // already that colour
-		}
+	// Will this stroke keep its place and its points? (Undo aside.)
+	function isSettled(s: IStroke): boolean {
+		return (
+			s.seq !== undefined &&
+			s.id !== activeStrokeId &&
+			performance.now() - (lastTouched.get(s.id) ?? -Infinity) > QUIET_MS
+		);
+	}
 
-		const open = new Uint8Array(n);
-		for (let p = 0, i = 0; p < n; p++, i += 4) {
-			const a = data[i + 3] / 255;
-			const paper = 255 * (1 - a);
-			if (
-				Math.abs(data[i] * a + paper - seedR) <= FILL_TOLERANCE &&
-				Math.abs(data[i + 1] * a + paper - seedG) <= FILL_TOLERANCE &&
-				Math.abs(data[i + 2] * a + paper - seedB) <= FILL_TOLERANCE
-			) {
-				open[p] = 1;
-			}
-		}
-
-		const scratch = new Uint8Array(n);
-		const tight = new Uint8Array(n);
-		slide(open, scratch, w, h, 1, w, GAP_CLOSE, false); // rows
-		slide(scratch, tight, h, w, w, 1, GAP_CLOSE, false); // columns
-		// Clicked right beside a line? Then there is no "tight" area under the cursor: spread normally.
-		const mask = tight[seedIndex] ? tight : open;
-
-		const region = new Uint8Array(n);
-		const canFill = (x: number, y: number) => {
-			const index = y * w + x;
-			return mask[index] === 1 && region[index] === 0;
-		};
-		const stack: number[] = [startX, startY];
-		while (stack.length > 0) {
-			const y = stack.pop()!;
-			let x = stack.pop()!;
-			while (x >= 0 && canFill(x, y)) x--;
-			x++;
-			let spanUp = false;
-			let spanDown = false;
-			while (x < w && canFill(x, y)) {
-				region[y * w + x] = 1;
-				if (y > 0) {
-					const free = canFill(x, y - 1);
-					if (free && !spanUp) {
-						stack.push(x, y - 1);
-						spanUp = true;
-					} else if (!free) {
-						spanUp = false;
-					}
+	function saveCheckpoint(from: HTMLCanvasElement, count: number, cost: number) {
+		const last = checkpoints[checkpoints.length - 1];
+		if (count <= (last?.count ?? 0) || cost - (last?.cost ?? 0) < CHECKPOINT_SPACING) return;
+		if (checkpoints.length >= MAX_CHECKPOINTS) {
+			// Thin out: drop the one we'd miss least. Recent ones stay close together (undo mostly
+			// hits recent strokes), older ones spread apart.
+			let drop = 0;
+			let best = Infinity;
+			for (let i = 0; i < checkpoints.length; i++) {
+				const before = i > 0 ? checkpoints[i - 1].cost : 0;
+				const after = i < checkpoints.length - 1 ? checkpoints[i + 1].cost : cost;
+				const score = (after - before) / (cost - before + CHECKPOINT_SPACING);
+				if (score < best) {
+					best = score;
+					drop = i;
 				}
-				if (y < h - 1) {
-					const free = canFill(x, y + 1);
-					if (free && !spanDown) {
-						stack.push(x, y + 1);
-						spanDown = true;
-					} else if (!free) {
-						spanDown = false;
-					}
-				}
-				x++;
 			}
+			sparePool.push(...checkpoints.splice(drop, 1));
 		}
-
-		let painted = region;
-		if (mask === tight) {
-			slide(region, scratch, w, h, 1, w, GAP_CLOSE, true);
-			painted = new Uint8Array(n);
-			slide(scratch, painted, h, w, w, 1, GAP_CLOSE, true);
-			for (let p = 0; p < n; p++) if (!open[p]) painted[p] = 0;
-		}
-
-		// The pixels touching the painted area: the soft edge of a line that is too dark to count
-		// as "open" but still part transparent would otherwise show a pale halo of bare paper.
-		const next = new Uint8Array(n);
-		slide(painted, scratch, w, h, 1, w, 1, true);
-		slide(scratch, next, h, w, w, 1, 1, true);
-
-		for (let p = 0, i = 0; p < n; p++, i += 4) {
-			const alpha = data[i + 3];
-			if (painted[p] && alpha === 255) {
-				data[i] = fillR;
-				data[i + 1] = fillG;
-				data[i + 2] = fillB;
-			} else if ((painted[p] || next[p]) && alpha > 0 && alpha < 255) {
-				// part-transparent = the soft edge of some ink: keep it, put the colour behind it
-				const k = alpha / 255;
-				data[i] = data[i] * k + fillR * (1 - k);
-				data[i + 1] = data[i + 1] * k + fillG * (1 - k);
-				data[i + 2] = data[i + 2] * k + fillB * (1 - k);
-				data[i + 3] = 255;
-			} else if (painted[p]) {
-				// nothing there at all (alpha 0)
-				data[i] = fillR;
-				data[i + 1] = fillG;
-				data[i + 2] = fillB;
-				data[i + 3] = 255;
-			}
-		}
-		wctx!.putImageData(image, 0, 0);
-		if (!batching) markDirty({ x0: 0, y0: 0, x1: w, y1: h });
+		const layer = sparePool.pop() ?? newLayer();
+		copyLayer(from, layer.ctx);
+		checkpoints.push({ canvas: layer.canvas, ctx: layer.ctx, count, cost });
 	}
 
-	function redrawAll() {
+	// The stroke at `index` changed, moved or went away: pictures that include it are wrong now.
+	function invalidateFrom(index: number) {
+		while (checkpoints.length > 0 && checkpoints[checkpoints.length - 1].count > index) {
+			sparePool.push(checkpoints.pop()!);
+		}
+		if (builder && builder.count > index) builder.count = -1; // restarted by settle()
+		scheduleSettle();
+	}
+
+	function scheduleSettle(delay = 300) {
+		if (settleTimer === null) settleTimer = setTimeout(settle, delay);
+	}
+
+	// Background work, a few milliseconds at a time and never while this player is drawing.
+	function settle() {
+		settleTimer = null;
+		if (activeStrokeId || replay || playbackRaf !== null) return scheduleSettle();
 		ensureWorld();
-		const c = wctx!;
-		c.globalCompositeOperation = 'source-over';
-		c.clearRect(0, 0, WORLD_W, worldH);
+		if (!builder) builder = { ...newLayer(), count: -1, cost: 0 };
+		const last = checkpoints[checkpoints.length - 1];
+		if (builder.count < (last?.count ?? 0)) {
+			copyLayer(last?.canvas ?? null, builder.ctx);
+			builder.count = last?.count ?? 0;
+			builder.cost = last?.cost ?? 0;
+		}
+		const started = performance.now();
 		batching = true;
 		try {
-			for (const stroke of allStrokes) {
-				if (stroke.points.length === 0) continue;
-				if (stroke.fill) {
-					applyFill(toPixelPoint(stroke.points[0]), stroke.color);
-					continue;
-				}
-				if (stroke.points.length === 1) {
-					drawDot(toPixelPoint(stroke.points[0]), stroke);
-					continue;
-				}
-				for (let i = 1; i < stroke.points.length; i++) {
-					drawSegment(toPixelPoint(stroke.points[i - 1]), toPixelPoint(stroke.points[i]), stroke);
-				}
+			while (performance.now() - started < 6) {
+				const stroke = allStrokes[builder.count];
+				if (!stroke) return; // caught up; the next stroke schedules us again
+				if (!isSettled(stroke)) return scheduleSettle(1000);
+				renderStroke(stroke, builder.ctx);
+				builder.count++;
+				builder.cost += strokeCost(stroke);
+				saveCheckpoint(builder.canvas, builder.count, builder.cost);
 			}
 		} finally {
 			batching = false;
 		}
+		scheduleSettle(16);
+	}
+
+	// ── Replaying ────────────────────────────────────────────────────────────
+	// Drawing allStrokes again from some point. Joining a room with a lot in it can take a while,
+	// so that is done in slices (loadGradually) and the page stays responsive; undo needs only the
+	// last few strokes and is done in one go (redrawFrom).
+	interface Replay {
+		at: number; // index of the next stroke to draw
+		cost: number;
+		settled: boolean;
+		progressive: boolean; // show the drawing as it builds up, or only when it's complete
+		timer: ReturnType<typeof setTimeout> | null;
+	}
+	const SLICE_MS = 12;
+	let replay: Replay | null = null;
+	let loadPercent = $state<number | null>(null); // null = not loading
+
+	function stopReplay() {
+		if (replay?.timer != null) clearTimeout(replay.timer);
+		replay = null;
+		loadPercent = null;
+	}
+
+	function beginReplay(index: number, progressive: boolean): Replay {
+		stopReplay();
+		ensureWorld();
+		invalidateFrom(index);
+		const start = checkpoints[checkpoints.length - 1];
+		copyLayer(start?.canvas ?? null, wctx!);
+		playback.clear(); // each stroke is drawn with every point it has by then
+		worldRendered = false;
+		dirty = null;
+		replay = { at: start?.count ?? 0, cost: start?.cost ?? 0, settled: true, progressive, timer: null };
+		return replay;
+	}
+
+	function continueReplay(run: Replay, budget: number) {
+		run.timer = null;
+		const started = performance.now();
+		batching = true;
+		try {
+			while (run.at < allStrokes.length) {
+				const stroke = allStrokes[run.at];
+				if (orderSensitive(stroke)) finishPlayback();
+				renderStroke(stroke, wctx!);
+				run.at++;
+				run.cost += strokeCost(stroke);
+				run.settled = run.settled && isSettled(stroke);
+				if (run.settled) saveCheckpoint(world!, run.at, run.cost);
+				if (performance.now() - started >= budget) break;
+			}
+		} finally {
+			batching = false;
+		}
+		if (run.at < allStrokes.length) {
+			if (run.progressive) present();
+			loadPercent = Math.floor((run.at / allStrokes.length) * 100);
+			run.timer = setTimeout(() => continueReplay(run, document.hidden ? Infinity : SLICE_MS), 0);
+			return;
+		}
+		stopReplay();
 		worldRendered = true;
 		dirty = null;
 		present();
+	}
+
+	// Replay the drawing after the stroke at `index` was removed or its place changed.
+	function redrawFrom(index: number) {
+		continueReplay(beginReplay(index, false), Infinity);
+	}
+
+	const redrawAll = () => redrawFrom(0);
+
+	// Same result as redrawFrom, spread over many short slices. Events that arrive meanwhile only
+	// update allStrokes; the replay draws them when it gets there.
+	function loadGradually(index: number, progressive: boolean) {
+		continueReplay(beginReplay(index, progressive), SLICE_MS);
+	}
+
+	// ── Other players' strokes ───────────────────────────────────────────────
+	// Their points arrive in batches, unevenly spaced by the network. Points go into the stroke
+	// right away; drawing them is spread over the next few frames so the line grows smoothly.
+	const PLAYBACK_MS = 60; // aim to have a batch drawn within about this long
+	const playback = new Map<string, { stroke: IStroke; drawn: number }>(); // strokes with undrawn points
+	let playbackRaf: number | null = null;
+	let playbackAt = 0;
+
+	function drawQueued(entry: { stroke: IStroke; drawn: number }, count: number) {
+		const { stroke } = entry;
+		const end = Math.min(stroke.points.length, entry.drawn + count);
+		for (let i = Math.max(1, entry.drawn); i < end; i++) {
+			drawSegment(toPixelPoint(stroke.points[i - 1]), toPixelPoint(stroke.points[i]), stroke);
+		}
+		entry.drawn = end;
+		if (end >= stroke.points.length) playback.delete(stroke.id);
+	}
+
+	function playFrame(now: number) {
+		playbackRaf = null;
+		if (replay) {
+			playbackRaf = requestAnimationFrame(playFrame); // wait until the drawing is loaded
+			return;
+		}
+		const elapsed = Math.min(PLAYBACK_MS, Math.max(1, now - playbackAt));
+		playbackAt = now;
+		for (const entry of [...playback.values()]) {
+			const waiting = entry.stroke.points.length - entry.drawn;
+			drawQueued(entry, Math.ceil((waiting * elapsed) / PLAYBACK_MS));
+		}
+		if (playback.size > 0) playbackRaf = requestAnimationFrame(playFrame);
+	}
+
+	// Draw what is still queued (of one player, or everyone) before something that must go on top.
+	function finishPlayback(playerId?: string) {
+		for (const entry of [...playback.values()]) {
+			if (playerId === undefined || entry.stroke.playerId === playerId) drawQueued(entry, Infinity);
+		}
 	}
 
 	function fitPaper() {
@@ -470,9 +526,10 @@
 		ctx = canvasEl.getContext('2d')!;
 		ctx.imageSmoothingEnabled = true;
 		ctx.imageSmoothingQuality = 'high';
+		ensureWorld();
 		// Only the scale changed: no need to replay anything (and so no chance of the fills coming out differently).
-		if (worldRendered) present();
-		else redrawAll();
+		if (worldRendered || replay) present();
+		else loadGradually(0, true);
 	}
 
 	// paperSize drives the paper element's CSS size; once Svelte has applied
@@ -490,12 +547,12 @@
 		if (version === seenSyncVersion) return;
 		seenSyncVersion = version;
 		allStrokes = [...initialStrokes];
-		lastPoint.clear();
+		lastPoint = null;
 		activeStrokeId = null;
 		activeStroke = null;
 		pendingPoints = [];
 		syncCanUndo();
-		redrawAll();
+		loadGradually(0, false);
 	});
 
 	// PNG of the current drawing on the white paper, always at the world's fixed size (so a
@@ -506,6 +563,7 @@
 		ensureWorld();
 		if (!world) return Promise.resolve(null);
 		if (!worldRendered) redrawAll();
+		finishPlayback();
 		const out = document.createElement('canvas');
 		out.width = world.width;
 		out.height = world.height;
@@ -517,8 +575,13 @@
 		return new Promise((resolve) => out.toBlob((blob) => resolve(blob), 'image/png'));
 	}
 
+	// Points are sent in small batches: once per frame meant up to 180 messages a second per
+	// player on a fast screen, relayed to everyone in the room.
+	const SEND_INTERVAL_MS = 33;
+
 	function flushPending() {
-		rafHandle = null;
+		if (flushTimer !== null) clearTimeout(flushTimer);
+		flushTimer = null;
 		if (!activeStrokeId || pendingPoints.length === 0) return;
 		const points = pendingPoints;
 		pendingPoints = [];
@@ -526,8 +589,7 @@
 	}
 
 	function schedulePendingFlush() {
-		if (rafHandle !== null) return;
-		rafHandle = requestAnimationFrame(flushPending);
+		if (flushTimer === null) flushTimer = setTimeout(flushPending, SEND_INTERVAL_MS);
 	}
 
 	// Two-finger gestures belong to the browser (pinch-zoom / pan, allowed by
@@ -549,7 +611,7 @@
 		pendingFill = null;
 		cursor.visible = false;
 		if (!activeStrokeId) return;
-		lastPoint.delete(activeStrokeId);
+		lastPoint = null;
 		activeStrokeId = null;
 		activeStroke = null;
 		pendingPoints = [];
@@ -557,6 +619,7 @@
 	}
 
 	function commitFill(point: IPoint) {
+		if (replay) return; // still loading
 		const strokeId = newStrokeId();
 		const fillStroke: IStroke = {
 			id: strokeId,
@@ -566,8 +629,10 @@
 			fill: true,
 			points: [point]
 		};
+		finishPlayback();
 		allStrokes = [...allStrokes, fillStroke];
 		syncCanUndo();
+		scheduleSettle();
 		applyFill(toPixelPoint(point), color);
 		DrawingService.strokeStart(code, fillStroke, (seq) => noteAck(strokeId, seq));
 		DrawingService.strokeEnd(code, strokeId);
@@ -575,6 +640,7 @@
 
 	function handlePointerDown(e: PointerEvent) {
 		if (e.button !== 0 && e.pointerType === 'mouse') return;
+		if (replay) return; // still loading: a stroke would end up underneath
 
 		if (e.pointerType === 'touch') {
 			// The first finger of a gesture is "primary"; use it to drop any stale ids.
@@ -608,13 +674,16 @@
 			points: [point]
 		};
 
+		skippedPoint = null;
+		if (erasing) finishPlayback();
 		activeStrokeId = strokeId;
 		activeStroke = stroke;
 		allStrokes = [...allStrokes, stroke];
 		syncCanUndo();
 		const pixelPoint = toPixelPoint(point);
-		lastPoint.set(strokeId, pixelPoint);
+		lastPoint = pixelPoint;
 		drawDot(pixelPoint, stroke);
+		scheduleSettle();
 
 		DrawingService.strokeStart(code, stroke, (seq) => noteAck(strokeId, seq));
 	}
@@ -624,9 +693,19 @@
 		if (!activeStrokeId || !activeStroke) return;
 		const point = toNormalizedPoint(e.clientX, e.clientY);
 		const pixelPoint = toPixelPoint(point);
-		const from = lastPoint.get(activeStrokeId);
-		if (from) drawSegment(from, pixelPoint, activeStroke);
-		lastPoint.set(activeStrokeId, pixelPoint);
+		if (lastPoint && Math.hypot(pixelPoint.x - lastPoint.x, pixelPoint.y - lastPoint.y) < MIN_MOVE) {
+			skippedPoint = point;
+			return;
+		}
+		addOwnPoint(point);
+	}
+
+	function addOwnPoint(point: IPoint) {
+		if (!activeStroke) return;
+		skippedPoint = null;
+		const pixelPoint = toPixelPoint(point);
+		if (lastPoint) drawSegment(lastPoint, pixelPoint, activeStroke);
+		lastPoint = pixelPoint;
 
 		activeStroke.points.push(point);
 
@@ -636,9 +715,10 @@
 
 	function handlePointerUp() {
 		if (!activeStrokeId) return;
+		if (skippedPoint) addOwnPoint(skippedPoint);
 		flushPending();
 		DrawingService.strokeEnd(code, activeStrokeId);
-		lastPoint.delete(activeStrokeId);
+		lastPoint = null;
 		activeStrokeId = null;
 		activeStroke = null;
 	}
@@ -687,51 +767,67 @@
 	function onRemoteStrokeStart({ stroke }: { stroke: IStroke }) {
 		if (allStrokes.some((s) => s.id === stroke.id)) return; // e.g. a snapshot raced the live event
 
+		// Finish what this player drew before (a fill or eraser: what everyone drew before).
+		if (!replay) finishPlayback(orderSensitive(stroke) ? undefined : stroke.playerId);
+		lastTouched.set(stroke.id, performance.now());
+
 		let reordered = false;
+		let at = allStrokes.length;
 		if (stroke.seq === undefined) {
 			allStrokes = [...allStrokes, stroke];
 		} else {
-			let at = allStrokes.length;
 			while (at > 0 && allStrokes[at - 1].seq === undefined) at--;
 			const after = allStrokes.slice(at); // our unacknowledged strokes: the server will put them after this one
 			allStrokes = [...allStrokes.slice(0, at), stroke, ...after];
 			reordered = after.length > 0 && (orderSensitive(stroke) || after.some(orderSensitive));
 		}
+		invalidateFrom(at);
+		if (replay) {
+			if (at < replay.at) loadGradually(at, replay.progressive);
+			return;
+		}
 
 		if (reordered) {
 			// What is on screen has these in the wrong order, and a fill/eraser would come out
-			// differently: replay everything in the server's order.
-			redrawAll();
-			const last = stroke.points[stroke.points.length - 1];
-			if (!stroke.fill && last) lastPoint.set(stroke.id, toPixelPoint(last));
+			// differently: replay from there in the server's order.
+			redrawFrom(at);
 			return;
 		}
 		if (stroke.fill) {
 			applyFill(toPixelPoint(stroke.points[0]), stroke.color);
 			return;
 		}
-		const lastNormalized = stroke.points[stroke.points.length - 1];
-		const pixelPoint = toPixelPoint(lastNormalized);
-		lastPoint.set(stroke.id, pixelPoint);
-		if (stroke.points.length === 1) drawDot(pixelPoint, stroke);
+		if (stroke.points.length === 1) drawDot(toPixelPoint(stroke.points[0]), stroke);
 	}
 
 	function onRemoteStrokePoints({ strokeId, points }: { strokeId: string; points: IPoint[] }) {
-		const stroke = allStrokes.find((s) => s.id === strokeId);
-		if (!stroke) return;
-		let from = lastPoint.get(strokeId);
-		for (const point of points) {
-			const pixelPoint = toPixelPoint(point);
-			if (from) drawSegment(from, pixelPoint, stroke);
-			stroke.points.push(point);
-			from = pixelPoint;
+		const index = allStrokes.findIndex((s) => s.id === strokeId);
+		if (index < 0) return;
+		const stroke = allStrokes[index];
+		if (replay && index >= replay.at) {
+			for (const point of points) stroke.points.push(point); // drawn when the replay gets there
+			lastTouched.set(strokeId, performance.now());
+			return;
 		}
-		if (from) lastPoint.set(strokeId, from);
+		if (replay) replay.settled = false; // what is drawn so far now lacks these points
+		if (!playback.has(strokeId)) playback.set(strokeId, { stroke, drawn: stroke.points.length });
+		for (const point of points) stroke.points.push(point);
+		lastTouched.set(strokeId, performance.now());
+		invalidateFrom(index);
+		if (playbackRaf === null) {
+			playbackAt = performance.now();
+			playbackRaf = requestAnimationFrame(playFrame);
+		}
 	}
 
 	function onCleared() {
+		stopReplay();
+		worldRendered = true;
 		allStrokes = [];
-		lastPoint.clear();
+		playback.clear();
+		lastTouched.clear();
+		invalidateFrom(0);
+		lastPoint = null;
 		activeStrokeId = null;
 		activeStroke = null;
 		pendingPoints = [];
@@ -747,16 +843,22 @@
 	// Someone's undo removed one of their strokes. Ink can't be un-drawn on
 	// a raster canvas, so replay what's left (fills are recomputed in order).
 	function onUndone({ strokeId }: { strokeId: string }) {
-		if (!allStrokes.some((s) => s.id === strokeId)) return;
+		const index = allStrokes.findIndex((s) => s.id === strokeId);
+		if (index < 0) return;
 		allStrokes = allStrokes.filter((s) => s.id !== strokeId);
-		lastPoint.delete(strokeId);
+		lastTouched.delete(strokeId);
 		if (activeStrokeId === strokeId) {
+			lastPoint = null;
 			activeStrokeId = null;
 			activeStroke = null;
 			pendingPoints = [];
 		}
 		syncCanUndo();
-		redrawAll();
+		if (replay) {
+			if (index < replay.at) loadGradually(index, replay.progressive);
+			return;
+		}
+		redrawFrom(index);
 	}
 
 	// ── Staying in step with the server ──────────────────────────────────────
@@ -795,7 +897,7 @@
 	}
 
 	function onSync(msg: SyncMessage) {
-		if (resyncing || activeStrokeId) return; // never yank the canvas from under a stroke in progress
+		if (resyncing || activeStrokeId || replay) return; // never yank the canvas from under a stroke in progress
 		if (matchesServer(msg)) return;
 		if (Date.now() - lastResyncAt < 30_000) return; // don't thrash if something keeps differing
 		void resyncStrokes();
@@ -809,12 +911,12 @@
 			if (!res.ok) return;
 			console.warn('[draw] strokes differed from the server — re-synced');
 			allStrokes = [...(res.strokes ?? [])];
-			lastPoint.clear();
+			lastPoint = null;
 			activeStrokeId = null;
 			activeStroke = null;
 			pendingPoints = [];
 			syncCanUndo();
-			redrawAll();
+			loadGradually(0, false);
 		} finally {
 			resyncing = false;
 		}
@@ -1028,7 +1130,10 @@
 
 	onDestroy(() => {
 		resizeObserver?.disconnect();
-		if (rafHandle !== null) cancelAnimationFrame(rafHandle);
+		stopReplay();
+		if (flushTimer !== null) clearTimeout(flushTimer);
+		if (settleTimer !== null) clearTimeout(settleTimer);
+		if (playbackRaf !== null) cancelAnimationFrame(playbackRaf);
 		if (presentRaf !== null) cancelAnimationFrame(presentRaf);
 	});
 </script>
@@ -1119,6 +1224,14 @@
 				{/if}
 			</div>
 		{/each}
+		{#if loadPercent !== null}
+			<div
+				class="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-xs font-medium text-primary-600 shadow-md"
+				role="status"
+			>
+				กำลังโหลดภาพ {loadPercent}%
+			</div>
+		{/if}
 		{#if cursor.visible && tool === 'bucket'}
 			<!-- Tilted bucket pouring the chosen colour; the drip at its lower-left is the fill point (3, 25). -->
 			<svg
