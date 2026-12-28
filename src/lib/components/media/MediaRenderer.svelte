@@ -16,11 +16,17 @@
 	let {
 		media,
 		compact = false,
+		framed = false,
 		alt = '',
 		class: className = ''
 	}: {
 		media: RenderableMedia;
 		compact?: boolean;
+		/**
+		 * Fit inside a fixed-height frame. The parent sets the height and the
+		 * --option-media-h CSS variable to the same value.
+		 */
+		framed?: boolean;
 		alt?: string;
 		class?: string;
 	} = $props();
@@ -41,6 +47,7 @@
 		posterUrl={media.posterUrl ?? null}
 		title={media.originalName ?? null}
 		{compact}
+		{framed}
 		class={className}
 	/>
 {:else}
@@ -49,6 +56,7 @@
 		alt={alt || media.originalName || ''}
 		isGif={media.kind === 'gif'}
 		{compact}
+		{framed}
 		class={className}
 	/>
 {/if}

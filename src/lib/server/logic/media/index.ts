@@ -296,6 +296,19 @@ export async function getForOwner(ownerId: number, id: string) {
 	return row ? { ...row, usedInRounds: 0, usedAsCover: 0, usedInQuiz: 0 } : null;
 }
 
+/**
+ * Hides one item from its owner's library (soft delete; the file stays for the games using
+ * it). False when this owner has no such item.
+ */
+export async function removeForOwner(ownerId: number, id: string): Promise<boolean> {
+	const rows = await db
+		.update(media)
+		.set({ deletedAt: new Date(), updatedAt: new Date() })
+		.where(and(eq(media.id, id), eq(media.ownerId, ownerId), isNull(media.deletedAt)))
+		.returning({ id: media.id });
+	return rows.length > 0;
+}
+
 /** Marks the media row of an R2 object whose file was just deleted. */
 export async function markFileDeleted(exec: Exec, storageKey: string): Promise<void> {
 	await exec

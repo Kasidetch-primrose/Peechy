@@ -56,6 +56,13 @@ export default class MediaService {
 		return res.json();
 	}
 
+	/** Takes an item out of the logged-in user's library; games using it keep it. */
+	static async remove(id: string): Promise<void> {
+		const res = await authFetch(`/api/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
+		const data: { status: string; error?: string } = await res.json();
+		if (data.status !== 'success') throw new Error(data.error ?? 'ลบสื่อไม่สำเร็จ');
+	}
+
 	/**
 	 * Uploads a picture straight into the library (the same endpoint the game builder uses)
 	 * and returns it as a library item, ready to show and pick.

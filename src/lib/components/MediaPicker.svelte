@@ -279,6 +279,31 @@
 		return { destroy: () => io.disconnect() };
 	}
 
+	// ── Removing from the library ──────────────────────────────────────────────
+	let removingIds = $state<string[]>([]);
+	let removeError = $state('');
+
+	async function removeItem(item: IMediaItem, tab: Tab) {
+		const name = item.originalName ? ` "${item.originalName}"` : 'สื่อนี้';
+		if (!confirm(`ลบ${name} ออกจากคลังสื่อ?\nเกมที่ใช้อยู่จะยังแสดงได้ตามเดิม`)) return;
+		removeError = '';
+		removingIds = [...removingIds, item.id];
+		try {
+			await MediaService.remove(item.id);
+			if (playingAudioId === item.id) stopPreviewAudio();
+			const st = tabStates[tab];
+			st.items = st.items.filter((i) => i.id !== item.id);
+			st.total = Math.max(0, st.total - 1);
+			// Later items moved up one place: load the current page again so none is skipped.
+			st.page = Math.max(0, st.page - 1);
+			selected = selected.filter((i) => i.id !== item.id);
+		} catch (e) {
+			removeError = (e as Error).message || 'ลบสื่อไม่สำเร็จ';
+		} finally {
+			removingIds = removingIds.filter((id) => id !== item.id);
+		}
+	}
+
 	// ── Picking ────────────────────────────────────────────────────────────────
 	function onTileClick(item: IMediaItem) {
 		if (docked) onPick?.(item);
@@ -303,7 +328,7 @@
 		return docked ? 0 : selected.findIndex((s) => s.id === item.id) + 1;
 	}
 
-	function confirm() {
+	function confirmSelection() {
 		if (selected.length) onConfirm?.(selected);
 	}
 
@@ -387,7 +412,8 @@
 	// ── Uploads (image & audio) ────────────────────────────────────────────────
 	type PendingUpload = { key: number; previewUrl: string; ratio: number };
 	let uploads = $state<PendingUpload[]>([]);
-	let audioUploading = $state(false);
+	let audioPending = $state(0);
+	const audioUploading = $derived(audioPending > 0);
 	let showRecorder = $state(false);
 	let uploadError = $state('');
 	let imageFileInput = $state<HTMLInputElement>();
@@ -473,28 +499,30 @@
 
 	async function onAudioFiles(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
+		const files = Array.from(input.files ?? []);
 		input.value = '';
-		if (!file) return;
 		uploadError = '';
+		await Promise.all((singleUpload ? files.slice(0, 1) : files).map(uploadOneAudio));
+	}
+
+	async function uploadOneAudio(file: File) {
 		if (file.size > MAX_AUDIO_BYTES) {
 			uploadError = `${file.name} ใหญ่เกิน 10 MB`;
 			return;
 		}
 		if (file.type && !file.type.startsWith('audio/') && !AUDIO_ACCEPT.includes(file.type)) {
-			uploadError = 'รองรับเฉพาะไฟล์เสียง MP3, M4A, AAC, WAV, WebM หรือ OGG';
+			uploadError = `${file.name}: รองรับเฉพาะไฟล์เสียง MP3, M4A, AAC, WAV, WebM หรือ OGG`;
 			return;
 		}
 		const startedFor = target;
-		audioUploading = true;
+		audioPending += 1;
 		try {
 			const res = await MediaService.uploadMedia(file, { purpose: 'quiz' });
-			const item = uploadedToMediaItem(res, file.name);
-			handleNewItem(item, 'audio', startedFor);
+			handleNewItem(uploadedToMediaItem(res, file.name), 'audio', startedFor);
 		} catch (err) {
-			uploadError = (err as Error).message || 'อัปโหลดไฟล์เสียงไม่สำเร็จ';
+			uploadError = `${file.name}: ${(err as Error).message || 'อัปโหลดไฟล์เสียงไม่สำเร็จ'}`;
 		} finally {
-			audioUploading = false;
+			audioPending -= 1;
 		}
 	}
 
@@ -695,6 +723,7 @@
 				bind:this={audioFileInput}
 				type="file"
 				accept="audio/*,.mp3,.m4a,.aac,.wav,.webm,.ogg"
+				multiple={!singleUpload}
 				class="hidden"
 				onchange={onAudioFiles}
 			/>
@@ -707,7 +736,7 @@
 				>
 					{#if audioUploading}
 						<span class="h-4 w-4 animate-spin rounded-full border-2 border-white/60 border-t-white"></span>
-						กำลังอัปโหลด...
+						กำลังอัปโหลด{audioPending > 1 ? ` ${audioPending} ไฟล์` : ''}...
 					{:else}
 						<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 							<path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
@@ -795,6 +824,21 @@
 	</div>
 {/snippet}
 
+{#snippet removeButton(item: IMediaItem, tab: Tab, position: string)}
+	<button
+		type="button"
+		onclick={() => removeItem(item, tab)}
+		disabled={removingIds.includes(item.id)}
+		aria-label={`ลบ ${item.originalName ?? 'สื่อ'} ออกจากคลัง`}
+		title="ลบออกจากคลัง"
+		class="absolute z-10 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-gray-500 shadow-sm transition-colors hover:bg-red-500 hover:text-white focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:outline-none disabled:opacity-40 {position}"
+	>
+		<svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" />
+		</svg>
+	</button>
+{/snippet}
+
 {#snippet library()}
 	<div class="flex shrink-0 items-center justify-between gap-2 border-b border-primary-100 px-4 md:px-5">
 		<div class="flex items-center gap-4">
@@ -855,6 +899,9 @@
 	{/if}
 
 	<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 md:px-4" data-scroll-root>
+		{#if removeError}
+			<p class="mb-2 text-center text-xs text-red-500" role="alert">{removeError}</p>
+		{/if}
 		{#if isGuest}
 			<div class="flex flex-col items-center gap-2 px-6 py-10 text-center">
 				<div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-50 text-primary-400">
@@ -970,7 +1017,7 @@
 
 							{#if order > 0}
 								<span class="pointer-events-none absolute inset-0 rounded-xl ring-[3px] ring-primary-500 ring-inset"></span>
-								<span class="absolute top-1 right-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary-500 px-1.5 text-xs font-bold text-white shadow-md ring-2 ring-white">
+								<span class="absolute right-1 bottom-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary-500 px-1.5 text-xs font-bold text-white shadow-md ring-2 ring-white">
 									{#if multiple}{order}{:else}
 										<svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
 									{/if}
@@ -990,6 +1037,7 @@
 								{docked ? pickHint : usageLabel(item)}
 							</span>
 						</button>
+						{@render removeButton(item, 'image', 'top-1 right-1')}
 					</li>
 				{/each}
 				<li class="h-0" style="flex: 1000000 1 0px" aria-hidden="true"></li>
@@ -1050,6 +1098,7 @@
 									{#if multiple}{order}{:else}✓{/if}
 								</span>
 							{/if}
+							{@render removeButton(item, 'audio', 'static! shrink-0')}
 						</div>
 					</li>
 				{/each}
@@ -1059,11 +1108,11 @@
 				{#each visibleItems as item (item.id)}
 					{@const order = orderOf(item)}
 					{@const inGame = used.has(item.url)}
-					<li>
+					<li class="relative">
 						<button
 							type="button"
 							onclick={() => onTileClick(item)}
-							class="group flex w-full items-center gap-3 rounded-2xl border p-2 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 {order > 0
+							class="group flex w-full items-center gap-3 rounded-2xl border p-2 pr-12 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 {order > 0
 								? 'border-primary-400 bg-primary-50/80 ring-1 ring-primary-300'
 								: 'border-gray-100 bg-white hover:border-primary-200 hover:bg-primary-50/30'}"
 						>
@@ -1098,6 +1147,7 @@
 								</span>
 							{/if}
 						</button>
+						{@render removeButton(item, 'youtube', 'top-1/2 right-3 -translate-y-1/2')}
 					</li>
 				{/each}
 			</ul>
@@ -1256,7 +1306,7 @@
 						</button>
 						<button
 							type="button"
-							onclick={confirm}
+							onclick={confirmSelection}
 							disabled={selected.length === 0 || uploads.length > 0 || audioUploading}
 							class="rounded-full bg-primary-500 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:opacity-40"
 						>

@@ -14,6 +14,7 @@
 		posterUrl = null,
 		title = null,
 		compact = false,
+		framed = false,
 		class: className = ''
 	}: {
 		url: string;
@@ -21,6 +22,8 @@
 		posterUrl?: string | null;
 		title?: string | null;
 		compact?: boolean;
+		/** No taller than --option-media-h, with the YouTube link beside the video. */
+		framed?: boolean;
 		class?: string;
 	} = $props();
 
@@ -48,14 +51,16 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-	class="flex flex-col gap-1.5 {className}"
+	class="relative flex flex-col gap-1.5 {className}"
 	onclick={(e) => e.stopPropagation()}
 	onpointerdown={(e) => e.stopPropagation()}
 >
 	<div
-		class="relative mx-auto aspect-video w-full overflow-hidden rounded-xl bg-gray-900 shadow-sm {compact
-			? 'max-w-[32rem]'
-			: 'max-w-[56rem]'}"
+		class="relative z-10 mx-auto aspect-video w-full overflow-hidden rounded-xl bg-gray-900 shadow-sm {framed
+			? 'max-w-[calc(var(--option-media-h)*16/9)]'
+			: compact
+				? 'max-w-[32rem]'
+				: 'max-w-[56rem]'}"
 	>
 		{#if playing && videoId}
 			<iframe
@@ -105,14 +110,16 @@
 		{/if}
 	</div>
 
-	<div class="flex items-center justify-end px-0.5">
+	<div class={framed ? 'absolute right-0 bottom-0 z-10' : 'flex items-center justify-end px-0.5'}>
 		<a
 			href={watchHref}
 			target="_blank"
 			rel="noopener noreferrer"
+			aria-label="เปิดบน YouTube"
+			title="เปิดบน YouTube"
 			class="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 transition-colors hover:text-primary-600"
 		>
-			เปิดบน YouTube
+			{#if !framed}เปิดบน YouTube{/if}
 			<svg viewBox="0 0 24 24" class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 				<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
 				<polyline points="15 3 21 3 21 9" />

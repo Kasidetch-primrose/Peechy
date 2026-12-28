@@ -4,23 +4,32 @@
 		alt = '',
 		compact = false,
 		isGif = false,
+		framed = false,
 		class: className = ''
 	}: {
 		url: string;
 		alt?: string;
 		compact?: boolean;
 		isGif?: boolean;
+		/** Fill the parent's height, keeping the picture's ratio (no cropping). */
+		framed?: boolean;
 		class?: string;
 	} = $props();
 </script>
 
-<div class="relative flex justify-center overflow-hidden rounded-xl bg-primary-50/50 {className}">
+<div class="relative flex justify-center overflow-hidden rounded-xl bg-primary-50/50 {framed
+		? 'h-full'
+		: ''} {className}">
 	<img
 		src={url}
 		{alt}
 		loading="lazy"
 		decoding="async"
-		class="block h-auto max-w-full object-contain {compact ? 'max-h-40' : 'max-h-[26rem]'}"
+		class="block object-contain {framed
+			? 'h-full w-full'
+			: compact
+				? 'h-auto max-h-40 max-w-full'
+				: 'h-auto max-h-[26rem] max-w-full'}"
 	/>
 	{#if isGif}
 		<span
