@@ -1,6 +1,7 @@
 import { db } from '$lib/server/db';
-import { games } from '$lib/server/db/GamesModel';
+import { games, type GameType } from '$lib/server/db/GamesModel';
 import { revealGames } from '$lib/server/db/RevealGamesModel';
+import { quizQuestions } from '$lib/server/db/QuizModel';
 import { userGameLikes, users } from '$lib/server/db/UserModel';
 import { ensureMediaForUrl } from '$lib/server/logic/media';
 import { eq, isNull, ilike, and, inArray, sql, desc, lt } from 'drizzle-orm';
@@ -28,6 +29,7 @@ export type UpdateGameData = Partial<Omit<CreateGameData, 'creatorId' | 'thumbna
 export type PaginateGamesPayload = {
 	search?: string;
 	difficulty?: string;
+	type?: GameType;
 	creatorId?: number;
 	isPublic?: boolean;
 	viewerUserId?: number;
@@ -93,7 +95,15 @@ export async function getOne(id: number) {
 		.leftJoin(revealGames, eq(revealGames.gameId, games.id))
 		.leftJoin(users, eq(users.id, games.creatorId))
 		.where(and(eq(games.id, id), isNull(games.deletedAt)));
-	return item ?? null;
+	if (!item) return null;
+	if (item.type === 'quiz') {
+		const [{ count }] = await db
+			.select({ count: sql<number>`count(*)::int` })
+			.from(quizQuestions)
+			.where(and(eq(quizQuestions.gameId, item.id), isNull(quizQuestions.deletedAt)));
+		return { ...item, questionCount: count };
+	}
+	return item;
 }
 
 export async function updateOne(id: number, data: UpdateGameData) {
@@ -242,6 +252,7 @@ export async function paginate(payload: PaginateGamesPayload) {
 		isNull(games.deletedAt),
 		payload.search ? ilike(games.name, `%${payload.search}%`) : undefined,
 		payload.difficulty ? eq(revealGames.difficulty, payload.difficulty) : undefined,
+		payload.type ? eq(games.type, payload.type) : undefined,
 		payload.creatorId ? eq(games.creatorId, payload.creatorId) : undefined,
 		payload.isPublic !== undefined ? eq(games.isPublic, payload.isPublic) : undefined,
 		likedGameIds ? inArray(games.id, likedGameIds.length > 0 ? likedGameIds : [-1]) : undefined

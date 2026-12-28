@@ -17,7 +17,8 @@ import { sql } from 'drizzle-orm';
 import { users } from './UserModel';
 
 // The user media library: one row per file (or YouTube video) that something in Peechy uses.
-// Created by migration 0011. Rows are referenced by reveal_images.media_id,
+// Created by migration 0011; audio, the 'quiz' purpose and one YouTube row per owner: 0013.
+// Rows are referenced by reveal_images.media_id,
 // games.thumbnail_media_id, users.avatar_media_id and artworks.media_id.
 //   status     = state of the file itself: pending (uploaded, not confirmed; GC may remove it),
 //                ready (kept), deleted (file removed from R2)
@@ -55,13 +56,23 @@ export const media = pgTable(
 		index('media_owner_idx').on(t.ownerId, t.createdAt.desc().nullsFirst()).where(sql`deleted_at IS NULL`),
 		index('media_pending_idx').on(t.createdAt).where(sql`(status)::text = 'pending'::text`),
 		index('media_sha256_idx').on(t.ownerId, t.sha256).where(sql`sha256 IS NOT NULL`),
-		check('media_kind_check', sql`kind IN ('image', 'gif', 'video', 'youtube')`),
-		check('media_purpose_check', sql`purpose IN ('reveal', 'game-thumbnail', 'avatar', 'artwork', 'reference')`),
+		index('media_owner_kind_idx')
+			.on(t.ownerId, t.kind, t.createdAt.desc().nullsFirst())
+			.where(sql`deleted_at IS NULL`),
+		// one row per owner (user, or guest game token) and YouTube video
+		uniqueIndex('media_youtube_owner_uq')
+			.on(sql`coalesce((owner_id)::text, owner_token)`, t.externalId)
+			.where(sql`(kind)::text = 'youtube'::text`),
+		check('media_kind_check', sql`kind IN ('image', 'gif', 'audio', 'video', 'youtube')`),
+		check(
+			'media_purpose_check',
+			sql`purpose IN ('reveal', 'game-thumbnail', 'avatar', 'artwork', 'reference', 'quiz')`
+		),
 		check('media_status_check', sql`status IN ('pending', 'ready', 'deleted')`),
 		check('media_youtube_check', sql`kind <> 'youtube' OR (external_id IS NOT NULL AND storage_key IS NULL)`)
 	]
 );
 
-export type MediaKind = 'image' | 'gif' | 'video' | 'youtube';
-export type MediaPurpose = 'reveal' | 'game-thumbnail' | 'avatar' | 'artwork' | 'reference';
+export type MediaKind = 'image' | 'gif' | 'audio' | 'video' | 'youtube';
+export type MediaPurpose = 'reveal' | 'game-thumbnail' | 'avatar' | 'artwork' | 'reference' | 'quiz';
 export type MediaStatus = 'pending' | 'ready' | 'deleted';

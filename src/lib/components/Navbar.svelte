@@ -60,13 +60,29 @@
 		}
 	}
 
-	const navLinks = [
+	type NavItem =
+		| { href: string; label: string }
+		| { label: string; children: { href: string; label: string }[] };
+
+	const navLinks: NavItem[] = [
 		{ href: '/', label: 'หน้าหลัก' },
 		{ href: '/game/create', label: 'สร้างเกม' },
-		{ href: '/games', label: 'เปิดป้ายทายภาพ' },
+		{
+			label: 'เล่นเกม',
+			children: [
+				{ href: '/games', label: 'ทั้งหมด' },
+				{ href: '/games?type=reveal', label: 'เปิดป้ายทายภาพ' },
+				{ href: '/games?type=quiz', label: 'ตอบคำถาม' }
+			]
+		},
 		{ href: '/game/multiplayer', label: 'เล่นหลายคน' },
 		{ href: '/artworks', label: 'วาดรูปด้วยกัน' }
 	];
+
+	// Which desktop dropdown is open (by label), null = none.
+	let openMenu = $state<string | null>(null);
+	// Which mobile group is expanded.
+	let openMobileGroup = $state<string | null>(null);
 
 	async function handleLogout() {
 		const { user, accessToken, refreshToken } = $authUserStore;
@@ -81,10 +97,15 @@
 	}
 </script>
 
+<svelte:window
+	onclick={() => (openMenu = null)}
+	onkeydown={(e) => e.key === 'Escape' && (openMenu = null)}
+/>
+
 <header
 	class="sticky top-0 z-50 border-b border-primary-200/60 bg-primary-100/80 shadow-sm shadow-primary-200/40 backdrop-blur-md"
 >
-	<nav class="mx-auto flex max-w-6xl items-center justify-between px-lg py-sm">
+	<nav class="mx-auto flex max-w-[90rem] items-center justify-between px-lg py-sm">
 		<!-- Logo -->
 		<a
 			href="/"
@@ -98,15 +119,58 @@
 		<!-- Desktop links -->
 		<ul class="hidden items-center gap-sm lg:flex" role="list">
 			{#each navLinks as link}
-				<li>
-					<a
-						href={link.href}
-						class="rounded-full px-sm py-xs text-sm font-medium whitespace-nowrap text-gray-700 transition-colors
-                               hover:bg-primary-100 hover:text-primary-500
-                               focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:outline-none"
-					>
-						{link.label}
-					</a>
+				<li class="flex">
+					{#if 'children' in link}
+						<div class="relative">
+							<button
+								type="button"
+								aria-haspopup="menu"
+								aria-expanded={openMenu === link.label}
+								onclick={(e) => {
+									e.stopPropagation();
+									openMenu = openMenu === link.label ? null : link.label;
+								}}
+								class="flex items-center gap-1 rounded-full px-sm py-xs text-sm font-medium whitespace-nowrap text-gray-700 transition-colors hover:bg-primary-100 hover:text-primary-500 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:outline-none"
+							>
+								{link.label}
+								<svg
+									class="h-3 w-3 transition-transform {openMenu === link.label ? 'rotate-180' : ''}"
+									viewBox="0 0 20 20"
+									fill="currentColor"
+									aria-hidden="true"
+								>
+									<path d="M5.5 7.5 10 12l4.5-4.5-1.4-1.4L10 9.2 6.9 6.1z" />
+								</svg>
+							</button>
+							{#if openMenu === link.label}
+								<ul
+									role="menu"
+									class="absolute top-full left-0 z-50 mt-2 min-w-44 overflow-hidden rounded-2xl border border-primary-200 bg-white p-1 shadow-lg shadow-primary-200/40"
+									transition:slide={{ duration: 150, easing: cubicOut }}
+								>
+									{#each link.children as child}
+										<li role="none">
+											<a
+												role="menuitem"
+												href={child.href}
+												onclick={() => (openMenu = null)}
+												class="block rounded-xl px-md py-xs text-sm font-medium whitespace-nowrap text-gray-700 hover:bg-primary-100 hover:text-primary-500"
+											>
+												{child.label}
+											</a>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
+					{:else}
+						<a
+							href={link.href}
+							class="rounded-full px-sm py-xs text-sm font-medium whitespace-nowrap text-gray-700 transition-colors hover:bg-primary-100 hover:text-primary-500 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:outline-none"
+						>
+							{link.label}
+						</a>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -114,7 +178,9 @@
 		<!-- Desktop CTA -->
 		<div class="hidden items-center gap-sm lg:flex">
 			<!-- Join multiplayer room by code -->
-			<div class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white">
+			<div
+				class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white"
+			>
 				<input
 					type="text"
 					bind:value={joinCode}
@@ -127,12 +193,23 @@
 					type="button"
 					onclick={handleJoinRoom}
 					disabled={joining || !isValidCode(joinCode.trim())}
-					class="flex shrink-0 items-center justify-center bg-primary-500 px-3 whitespace-nowrap py-1.5 text-sm font-medium text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
+					class="flex shrink-0 items-center justify-center bg-primary-500 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 				>
 					{#if joining}
 						<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-							<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-							<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+							<circle
+								class="opacity-25"
+								cx="12"
+								cy="12"
+								r="10"
+								stroke="currentColor"
+								stroke-width="4"
+							/>
+							<path
+								class="opacity-75"
+								fill="currentColor"
+								d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+							/>
 						</svg>
 					{:else}
 						เข้าร่วม
@@ -226,17 +303,59 @@
 			<ul class="flex flex-col gap-md" role="list">
 				{#each navLinks as link}
 					<li>
-						<a
-							href={link.href}
-							class="block rounded-full px-sm py-xs text-sm font-medium text-gray-700 hover:bg-primary-100 hover:text-primary-500"
-							onclick={() => (mobileMenuOpen = false)}
-						>
-							{link.label}
-						</a>
+						{#if 'children' in link}
+							<button
+								type="button"
+								aria-expanded={openMobileGroup === link.label}
+								onclick={() =>
+									(openMobileGroup = openMobileGroup === link.label ? null : link.label)}
+								class="flex w-full items-center justify-between rounded-full px-sm py-xs text-sm font-medium text-gray-700 hover:bg-primary-100 hover:text-primary-500"
+							>
+								{link.label}
+								<svg
+									class="h-3 w-3 transition-transform {openMobileGroup === link.label
+										? 'rotate-180'
+										: ''}"
+									viewBox="0 0 20 20"
+									fill="currentColor"
+									aria-hidden="true"
+								>
+									<path d="M5.5 7.5 10 12l4.5-4.5-1.4-1.4L10 9.2 6.9 6.1z" />
+								</svg>
+							</button>
+							{#if openMobileGroup === link.label}
+								<ul
+									class="mt-1 flex flex-col gap-1 pl-md"
+									transition:slide={{ duration: 180, easing: cubicOut }}
+								>
+									{#each link.children as child}
+										<li>
+											<a
+												href={child.href}
+												class="block rounded-full px-sm py-xs text-sm text-gray-600 hover:bg-primary-100 hover:text-primary-500"
+												onclick={() => (mobileMenuOpen = false)}
+											>
+												{child.label}
+											</a>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						{:else}
+							<a
+								href={link.href}
+								class="block rounded-full px-sm py-xs text-sm font-medium text-gray-700 hover:bg-primary-100 hover:text-primary-500"
+								onclick={() => (mobileMenuOpen = false)}
+							>
+								{link.label}
+							</a>
+						{/if}
 					</li>
 				{/each}
 				<li>
-					<div class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white">
+					<div
+						class="flex items-center overflow-hidden rounded-full border border-primary-300 bg-white"
+					>
 						<input
 							type="text"
 							bind:value={joinCode}
@@ -249,12 +368,28 @@
 							type="button"
 							onclick={handleJoinRoom}
 							disabled={joining || !isValidCode(joinCode.trim())}
-							class="flex shrink-0 items-center justify-center bg-primary-500 px-3 whitespace-nowrap py-2 text-sm font-medium text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
+							class="flex shrink-0 items-center justify-center bg-primary-500 px-3 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-primary-400 disabled:cursor-not-allowed disabled:bg-btn-primary-disabled"
 						>
 							{#if joining}
-								<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-									<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-									<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+								<svg
+									class="h-4 w-4 animate-spin"
+									viewBox="0 0 24 24"
+									fill="none"
+									aria-hidden="true"
+								>
+									<circle
+										class="opacity-25"
+										cx="12"
+										cy="12"
+										r="10"
+										stroke="currentColor"
+										stroke-width="4"
+									/>
+									<path
+										class="opacity-75"
+										fill="currentColor"
+										d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+									/>
 								</svg>
 							{:else}
 								เข้าร่วม

@@ -16,16 +16,6 @@
 	];
 	const EMOJIS = ['🎮', '🧩', '⚡', '🃏', '🏆', '📝', '🌍', '🎯', '🔥', '💡'];
 
-	const DIFFICULTY_LABEL: Record<string, string> = {
-		easy: 'ง่าย',
-		medium: 'ปานกลาง',
-		hard: 'ยาก'
-	};
-	const DIFFICULTY_COLOR: Record<string, string> = {
-		easy: '#6BCB77',
-		medium: '#FFD166',
-		hard: '#FF6B6B'
-	};
 
 	// compact: a smaller card on phones (below sm) so two fit side by side.
 	let {
@@ -43,7 +33,6 @@
 
 	const coverGradient = $derived(COVER_COLORS[game.id % COVER_COLORS.length]);
 	const emoji = $derived(EMOJIS[game.id % EMOJIS.length]);
-	const difficultyKey = $derived((game.difficulty ?? '').toLowerCase());
 
 	$effect(() => {
 		liked = Boolean(game.isLiked);
@@ -155,21 +144,23 @@
 			class="absolute inset-x-0 bottom-[7.2rem] {compact ? 'max-sm:bottom-[4.25rem] max-sm:h-10' : ''} z-1 h-16 bg-gradient-to-b from-transparent to-black/28"
 		></div>
 
-		<!-- Difficulty badge -->
-		{#if game.difficulty}
-			<span
-				class="absolute top-3 left-3 z-10 rounded-full px-[0.6rem] py-[0.2rem] text-[0.68rem] font-bold tracking-wide backdrop-blur-md"
-				style="background: {DIFFICULTY_COLOR[difficultyKey] ??
-					'#9ca3af'}22; color: {DIFFICULTY_COLOR[difficultyKey] ??
-					'#6b7280'}; border: 1px solid {DIFFICULTY_COLOR[difficultyKey] ?? '#9ca3af'}55;"
-			>
-				{DIFFICULTY_LABEL[difficultyKey] ?? game.difficulty}
-			</span>
-		{/if}
+		<!-- Game type chip -->
+		<span
+			class="absolute top-3 left-3 z-10 rounded-full border-2 border-white px-2.5 py-0.5 text-xs font-bold whitespace-nowrap text-gray-900 shadow-sm {game.type ===
+			'quiz'
+				? 'bg-secondary-lavender'
+				: 'bg-primary-400'} {compact
+				? 'max-sm:top-2 max-sm:left-2 max-sm:px-2 max-sm:text-[0.62rem]'
+				: ''}"
+		>
+			{game.type === 'quiz' ? 'ควิซ' : 'เปิดป้าย'}
+		</span>
 
-		<!-- Glass panel -->
+		<!-- Glass panel, tinted by game type: peach = reveal, lavender = quiz -->
 		<div
-			class="absolute inset-x-0 bottom-0 z-10 flex h-[7.2rem] flex-col gap-[0.28rem] border-t border-white/35 bg-white/18 px-4 pt-[0.85rem] pb-[0.9rem] {compact
+			class="absolute inset-x-0 bottom-0 z-10 flex h-[7.2rem] flex-col gap-[0.28rem] border-t border-white/35 px-4 pt-[0.85rem] pb-[0.9rem] {game.type === 'quiz'
+				? 'bg-secondary-lavender/85'
+				: 'bg-primary-400/70'} {compact
 				? 'max-sm:h-[4.25rem] max-sm:gap-[0.15rem] max-sm:px-2.5 max-sm:pt-[0.5rem] max-sm:pb-[0.5rem]'
 				: ''}"
 		>

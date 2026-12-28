@@ -43,7 +43,19 @@ export default class MultiplayerService {
 					.then((identity) => cb({ token: identity.token, playerName }))
 					.catch(() => cb({ playerName }));
 			},
-			autoConnect: true
+			autoConnect: true,
+			// Go straight to WebSocket: starting on HTTP polling and upgrading later makes the first
+			// seconds in a room laggy. Networks that block WebSocket fall back to polling.
+			transports: ['websocket', 'polling'],
+			tryAllTransports: true,
+			timeout: 10_000
+		});
+		// tryAllTransports covers a WebSocket that fails; one that just hangs ends in a timeout, so
+		// start the next attempt with the other transport. (`active` is false when the server itself
+		// refused us, e.g. a bad token: then the transport is fine.)
+		const { socket } = this;
+		socket.on('connect_error', () => {
+			if (socket.active) socket.io.opts.transports = [...(socket.io.opts.transports ?? [])].reverse() as typeof socket.io.opts.transports;
 		});
 		return this.socket;
 	}

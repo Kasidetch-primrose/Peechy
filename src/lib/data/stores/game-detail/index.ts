@@ -62,17 +62,17 @@ export function resetGameDetailStore() {
 export async function loadGame(id: number) {
 	gameDetailStore.update((s) => ({ ...s, loading: true, error: '' }));
 	try {
-		const [gameRes, imagesRes] = await Promise.all([
-			GameService.getOne(id),
-			ImageService.paginate({ gameId: id }, 1, 100)
-		]);
+		const gameRes = await GameService.getOne(id);
 		if (gameRes.status !== 'success') {
 			gameDetailStore.update((s) => ({ ...s, error: 'ไม่พบเกมที่ต้องการ' }));
-		} else {
-			gameDetailStore.update((s) => ({ ...s, game: gameRes.doc }));
+			return;
 		}
-		if (imagesRes.status === 'success') {
-			gameDetailStore.update((s) => ({ ...s, images: imagesRes.docs }));
+		gameDetailStore.update((s) => ({ ...s, game: gameRes.doc }));
+		if (gameRes.doc.type !== 'quiz') {
+			const imagesRes = await ImageService.paginate({ gameId: id }, 1, 100);
+			if (imagesRes.status === 'success') {
+				gameDetailStore.update((s) => ({ ...s, images: imagesRes.docs }));
+			}
 		}
 	} catch (e) {
 		gameDetailStore.update((s) => ({ ...s, error: (e as Error).message }));

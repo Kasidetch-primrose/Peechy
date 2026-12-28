@@ -17,7 +17,7 @@ Users can create games, set hints, publish, and browse other games.
 | Cache | Redis (ioredis) — OTP & refresh token storage; multiplayer room state (realtime-server) |
 | Auth | JWT (HS256) — 24h access token / 90d refresh token + bcrypt (12 rounds); Google & Facebook OAuth (`src/lib/server/oauth.ts`) |
 | Email | Nodemailer (Gmail SMTP) — OTP verification emails |
-| File Storage | Cloudflare R2 — image uploads (max 5 MB, PNG/JPEG/WebP/GIF), tracked in the `media` table |
+| File Storage | Cloudflare R2 — images (max 5 MB, PNG/JPEG/WebP/GIF) and audio (max 10 MB, MP3/M4A/AAC/WAV/WebM/OGG), type checked from magic bytes; YouTube videos are `media` rows with no file. All tracked in the `media` table |
 | Realtime | `realtime-server/` — separate Node + Socket.IO service (multiplayer pool mode + Draw Together) |
 | Fuzzy Match | Fuse.js (threshold 0.35) for guess checking |
 | Build | Vite 7; schema in Drizzle, migrations 0008+ run as `scripts/migrate-00xx-*.mjs` |
@@ -31,9 +31,9 @@ src/
     games/                        # Browse/search games
     auth/                         # login, register, otp, oauth-callback, forget-password
     game/
-      create/                     # Multi-image game builder (uses MediaPicker)
+      create/                     # Game type chooser; create/reveal (multi-image builder), create/quiz
       detail/[id]/                # Game overview + images
-      play/[id]/                  # Single-player gameplay
+      play/reveal/[id]/           # Single-player gameplay; play/quiz/[id] for quizzes
       multiplayer/                # Create room; lobby/[code], play/[code], result/[code]
       draw/                       # Draw Together; draw/[code]
     artworks/                     # Published Draw Together gallery
@@ -42,8 +42,9 @@ src/
     api/
       auth/                       # register, login, refresh, logout, verify-otp, resend-otp, oauth/*
       games/ images/ game-sessions/
-      upload-image/               # R2 upload (+ media row for logged-in users)
-      media/                      # GET the logged-in user's picture library
+      upload-image/               # R2 picture upload (+ media row for logged-in users)
+      upload-media/               # R2 picture or audio upload (quiz / media library)
+      media/                      # GET the logged-in user's media library (?kind=&q=); media/youtube adds a video
       realtime/token/             # Signs the socket token for realtime-server
       artworks/ users/ announcements/ admin/
   lib/
@@ -67,7 +68,7 @@ docs/                             # Specs: multiplayer-pool-spec.md, context-upl
 ## Database Schema
 
 Source of truth: `src/lib/server/db/*Model.ts`. Most tables use `baseColumns` (`id serial`, `createdAt`, `deletedAt` — soft delete, `null` = active).
-Full write-up of upload / media / multiplayer data: `docs/context-upload-media-multiplayer.md`.
+Full write-up of upload / media / multiplayer data: `docs/context-upload-media-multiplayer.md`. Quiz game + audio/YouTube plan: `docs/quiz-audio-spec.md`.
 
 **Game types — core + 1:1 extension table**
 - `games` — core row for every game type: `type` (CHECK `IN ('reveal')`, UNIQUE `(id, type)`), name, description, creatorId→users (null = guest), creatorToken (guest owner), isPublic, likes, playCount, thumbnailUrl, thumbnailMediaId→media, thumbnailPositionX/Y, difficulty (**legacy**, synced to `reveal_games` by trigger)
@@ -81,7 +82,7 @@ Full write-up of upload / media / multiplayer data: `docs/context-upload-media-m
 - `game_sessions` — userId, gameId, currentImageIndex, revealedTiles (jsonb), undoStack (jsonb), score, isFinished
 
 **Media library**
-- `media` — uuid id, ownerId→users (null = guest), ownerToken, kind (`image`/`gif`/`video`/`youtube`), purpose (`reveal`/`game-thumbnail`/`avatar`/`artwork`/`reference`), status (`pending`/`ready`/`deleted` = state of the R2 file), storageKey, url (unique), mime, sizeBytes, width, height, sha256, originalName, posterUrl, externalId, deletedAt (= hidden from owner's library). Referenced by `reveal_images.media_id`, `games.thumbnail_media_id`, `users.avatar_media_id`, `artworks.media_id` — link files through `ensureMediaForUrl()`
+- `media` — uuid id, ownerId→users (null = guest), ownerToken, kind (`image`/`gif`/`audio`/`video`/`youtube`), purpose (`reveal`/`game-thumbnail`/`avatar`/`artwork`/`reference`/`quiz`), status (`pending`/`ready`/`deleted` = state of the R2 file), storageKey, url (unique), mime, sizeBytes, width, height, sha256, originalName, posterUrl, externalId, deletedAt (= hidden from owner's library). Referenced by `reveal_images.media_id`, `games.thumbnail_media_id`, `users.avatar_media_id`, `artworks.media_id` — link files through `ensureMediaForUrl()`
 
 **Multiplayer** (written by realtime-server when a game ends; live room state is in Redis only)
 - `multiplayer_rooms` — code, gameId (null in pool mode), hostId (null = guest host), mode (`game` legacy / `pool`), gridSize, maxReveal, imageCount, finishedAt
@@ -115,7 +116,7 @@ Full write-up of upload / media / multiplayer data: `docs/context-upload-media-m
 
 ## Gameplay Flow
 
-1. Player opens `/game/play/[id]` → `gamePlayStore.loadGame()` creates a session
+1. Player opens `/game/play/reveal/[id]` → `gamePlayStore.loadGame()` creates a session
 2. Reveal tiles one at a time (N×N grid), can undo
 3. Hints available per image (cost score)
 4. Submit guess → exact match or fuzzy (Fuse.js 0.35 threshold) → correct/close/wrong
