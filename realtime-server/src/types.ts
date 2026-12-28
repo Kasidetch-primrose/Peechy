@@ -107,6 +107,15 @@ export interface DrawRoomState {
 // width/height so it lands in the same place on every screen. Height is derived
 // from `aspect` (natural width / height), so the image can never be distorted.
 // (Visibility is per-player and never stored here.)
+// How much of the original picture is cut off each side, as fractions (0..1) of the
+// picture's own width (left/right) or height (top/bottom). At least 5% always stays.
+export interface DrawCrop {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+}
+
 export interface DrawReference {
 	id: string;
 	url: string;
@@ -114,7 +123,9 @@ export interface DrawReference {
 	x: number;
 	y: number;
 	width: number;
-	aspect: number;
+	aspect: number; // the ORIGINAL picture's width / height (before cropping)
+	// x/y/width (and the height that follows from them) describe the visible, cropped box.
+	crop: DrawCrop;
 	// Degrees, clockwise, in (-180, 180], about the image's centre. x/y/width
 	// describe the UNrotated box; rotation is applied on top of it.
 	rotation: number;

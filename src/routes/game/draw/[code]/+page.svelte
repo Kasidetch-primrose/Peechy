@@ -825,7 +825,7 @@
 						</li>
 						<li class="flex gap-2">
 							<span class="text-primary-400">•</span><span
-								>รูปที่ยังไม่ล็อก: คลิกเพื่อเลือก ลากตัวรูปเพื่อย้าย ลากมุมเพื่อย่อ/ขยาย ลากปุ่ม ↻
+								>รูปที่ยังไม่ล็อก: คลิกเพื่อเลือก ลากตัวรูปเพื่อย้าย ลากมุมเพื่อย่อ/ขยาย ลากแถบกลางขอบเพื่อครอป ลากปุ่ม ↻
 								เพื่อหมุน (รูปที่ยังไม่ล็อกจะบังการวาด)</span
 							>
 						</li>
@@ -1073,7 +1073,7 @@
 					type="button"
 					onclick={handleSave}
 					disabled={saving}
-					title="บันทึกรูปกระดาษเป็นไฟล์ PNG"
+					title="บันทึกรูปกระดาษเป็นไฟล์ PNG (รวมรูปต้นแบบที่เปิดแสดงอยู่)"
 					class="rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-gray-600 transition-all hover:border-gray-300 hover:bg-gray-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-gray-200 disabled:hover:bg-transparent"
 				>
 					💾 บันทึกรูป
@@ -1388,7 +1388,7 @@
 									<button
 										type="button"
 										onclick={() => toggleHidden(layer.id)}
-										title={hidden ? 'แสดงรูปนี้' : 'ซ่อนรูปนี้ (เฉพาะหน้าจอคุณ)'}
+										title={hidden ? 'แสดงรูปนี้' : 'ซ่อนรูปนี้ (เฉพาะหน้าจอคุณ · รูปที่ซ่อนจะไม่ติดไปตอนบันทึก/เผยแพร่)'}
 										aria-label={hidden ? 'แสดงรูปนี้' : 'ซ่อนรูปนี้'}
 										aria-pressed={!hidden}
 										class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-all hover:bg-gray-200 active:scale-90 {hidden
@@ -1628,7 +1628,7 @@
 									{:else if selectedBusy}
 										{refControllers[selected.id]?.name ?? 'เพื่อน'} กำลังจัดรูปนี้อยู่ รอสักครู่
 									{:else}
-										ลากรูปบนกระดาษได้เลย ลากมุมเพื่อย่อขยาย ลากปุ่ม ↻ เพื่อหมุน แล้วกด "ล็อก"
+										ลากรูปบนกระดาษได้เลย ลากมุมเพื่อย่อขยาย ลากแถบกลางขอบเพื่อครอป ลากปุ่ม ↻ เพื่อหมุน แล้วกด "ล็อก"
 										เพื่อเริ่ม ลอกลาย (รูปที่ยังไม่ล็อกจะบังการวาด)
 									{/if}
 								</p>

@@ -89,6 +89,7 @@ export async function getReferences(code: string): Promise<DrawReference[]> {
 			...(r as DrawReference),
 			name: r.name ?? 'รูปต้นแบบ',
 			rotation: r.rotation ?? 0,
+			crop: r.crop ?? { left: 0, top: 0, right: 0, bottom: 0 },
 			ownerId: r.ownerId ?? '',
 			ownerName: r.ownerName ?? '',
 			isPublic: r.isPublic ?? true

@@ -3,6 +3,7 @@ import * as rooms from './drawRoomManager.js';
 import { randomBytes } from 'node:crypto';
 import {
 	DRAW_RATIOS,
+	type DrawCrop,
 	type DrawPlayer,
 	type DrawRatio,
 	type DrawReference,
@@ -417,7 +418,7 @@ async function sendPublishTicket(
 	// tabs that are in THIS room.
 	const inRoom = await io.in(`draw:${code}`).fetchSockets();
 	for (const s of inRoom) {
-		if (String(s.handshake.auth.playerId ?? '') === vote.initiatorId) s.emit('draw:publish:approved', payload);
+		if (viewerOf(s) === vote.initiatorId) s.emit('draw:publish:approved', payload);
 	}
 }
 
@@ -563,6 +564,28 @@ const normalizeAngle = (deg: number) => {
 	return wrapped === -180 ? 180 : wrapped;
 };
 
+// Cropping always leaves at least this much of the picture, per axis.
+const MIN_VISIBLE = 0.05;
+const NO_CROP: DrawCrop = { left: 0, top: 0, right: 0, bottom: 0 };
+
+function cleanCrop(input: unknown): DrawCrop | null {
+	if (!input || typeof input !== 'object') return null;
+	const c = input as Record<string, unknown>;
+	if (!isNum(c.left) || !isNum(c.top) || !isNum(c.right) || !isNum(c.bottom)) return null;
+	const left = clamp(c.left, 0, 1 - MIN_VISIBLE);
+	const top = clamp(c.top, 0, 1 - MIN_VISIBLE);
+	return {
+		left,
+		top,
+		right: clamp(c.right, 0, 1 - MIN_VISIBLE - left),
+		bottom: clamp(c.bottom, 0, 1 - MIN_VISIBLE - top)
+	};
+}
+
+// Width / height of the visible (cropped) box.
+const boxAspect = (r: Pick<DrawReference, 'aspect' | 'crop'>) =>
+	(r.aspect * (1 - r.crop.left - r.crop.right)) / (1 - r.crop.top - r.crop.bottom);
+
 // Who may see (and therefore edit) a layer: everyone if it's public, otherwise its owner.
 const canSee = (r: DrawReference, viewerId: string) => r.isPublic || r.ownerId === '' || r.ownerId === viewerId;
 // Only the owner decides public/private (legacy ownerless images: anyone).
@@ -616,7 +639,8 @@ function refDenied(io: Server, playerId: string, reason: RefDeniedReason, byName
 	io.to(`player:${playerId}`).emit('draw:ref:denied', { reason, byName });
 }
 
-const viewerOf = (socket: { handshake: { auth: Record<string, unknown> } }) => String(socket.handshake.auth.playerId ?? '');
+// Identity comes only from the verified token (set on socket.data in index.ts), never from the handshake payload.
+const viewerOf = (socket: { data: { playerId?: unknown } }) => String(socket.data.playerId ?? '');
 
 function controllersFor(code: string, viewerId: string): Record<string, { playerId: string; name: string }> {
 	const references = roomReferences.get(code) ?? [];
@@ -696,8 +720,9 @@ async function addReferenceNow(
 		y: (1 - height) / 2,
 		width,
 		aspect,
+		crop: { ...NO_CROP },
 		rotation: 0,
-		opacity: 0.4,
+		opacity: 1, // start fully opaque; players fade it down themselves when tracing
 		locked: false,
 		ownerId: playerId,
 		ownerName: playerName.slice(0, 40),
@@ -826,7 +851,7 @@ export async function grabReference(
 export function moveReference(
 	code: string,
 	playerId: string,
-	input: { id?: unknown; x?: unknown; y?: unknown; width?: unknown; rotation?: unknown }
+	input: { id?: unknown; x?: unknown; y?: unknown; width?: unknown; rotation?: unknown; crop?: unknown }
 ): DrawReference | null {
 	const control = refControl.get(code)?.get(String(input.id));
 	const references = roomReferences.get(code);
@@ -838,11 +863,14 @@ export function moveReference(
 
 	const paperRatio = roomPaperRatio.get(code) ?? 1;
 	const width = clamp(input.width, 0.05, 1.5);
-	const height = (width * paperRatio) / reference.aspect;
+	const crop = input.crop === undefined ? reference.crop : cleanCrop(input.crop);
+	if (!crop) return null;
+	const height = (width * paperRatio) / boxAspect({ aspect: reference.aspect, crop });
 	// Keep at least a corner of the image on the paper so it can't be lost off-screen.
 	const next: DrawReference = {
 		...reference,
 		width,
+		crop,
 		x: clamp(input.x, -width + 0.1, 0.9),
 		y: clamp(input.y, -height + 0.1, 0.9),
 		rotation: isNum(input.rotation) ? normalizeAngle(input.rotation) : reference.rotation

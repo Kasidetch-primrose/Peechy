@@ -1,6 +1,7 @@
 import MultiplayerService from './index';
 import type {
 	DrawRatio,
+	IDrawCrop,
 	IDrawPlayer,
 	IDrawReference,
 	IDrawRoom,
@@ -88,8 +89,16 @@ export default class DrawingService {
 		MultiplayerService.getSocket().emit('draw:ref:grab', { code, id });
 	}
 
-	static refMove(code: string, id: string, x: number, y: number, width: number, rotation: number): void {
-		MultiplayerService.getSocket().emit('draw:ref:move', { code, id, x, y, width, rotation });
+	static refMove(
+		code: string,
+		id: string,
+		x: number,
+		y: number,
+		width: number,
+		rotation: number,
+		crop?: IDrawCrop
+	): void {
+		MultiplayerService.getSocket().emit('draw:ref:move', { code, id, x, y, width, rotation, crop });
 	}
 
 	static refRelease(code: string, id: string): void {

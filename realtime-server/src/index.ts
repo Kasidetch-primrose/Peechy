@@ -287,7 +287,8 @@ io.on('connection', (socket) => {
 			x,
 			y,
 			width,
-			rotation
+			rotation,
+			crop
 		}: {
 			code: string;
 			id: unknown;
@@ -295,9 +296,10 @@ io.on('connection', (socket) => {
 			y: unknown;
 			width: unknown;
 			rotation: unknown;
+			crop?: unknown;
 		}) => {
 			if (!inDrawRoom(code)) return;
-			const reference = draw.moveReference(code, playerId, { id, x, y, width, rotation });
+			const reference = draw.moveReference(code, playerId, { id, x, y, width, rotation, crop });
 			if (reference) {
 				// A private image is only ever relayed to its owner (their other tabs).
 				const audience =
@@ -309,7 +311,8 @@ io.on('connection', (socket) => {
 						x: reference.x,
 						y: reference.y,
 						width: reference.width,
-						rotation: reference.rotation
+						rotation: reference.rotation,
+						crop: reference.crop
 					});
 			}
 		}
