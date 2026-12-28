@@ -16,16 +16,6 @@
 	];
 	const EMOJIS = ['🎮', '🧩', '⚡', '🃏', '🏆', '📝', '🌍', '🎯', '🔥', '💡'];
 
-	const DIFFICULTY_LABEL: Record<string, string> = {
-		easy: 'ง่าย',
-		medium: 'ปานกลาง',
-		hard: 'ยาก'
-	};
-	const DIFFICULTY_COLOR: Record<string, string> = {
-		easy: '#6BCB77',
-		medium: '#FFD166',
-		hard: '#FF6B6B'
-	};
 
 	// compact: a smaller card on phones (below sm) so two fit side by side.
 	let {
@@ -43,7 +33,6 @@
 
 	const coverGradient = $derived(COVER_COLORS[game.id % COVER_COLORS.length]);
 	const emoji = $derived(EMOJIS[game.id % EMOJIS.length]);
-	const difficultyKey = $derived((game.difficulty ?? '').toLowerCase());
 
 	$effect(() => {
 		liked = Boolean(game.isLiked);
@@ -155,58 +144,23 @@
 			class="absolute inset-x-0 bottom-[7.2rem] {compact ? 'max-sm:bottom-[4.25rem] max-sm:h-10' : ''} z-1 h-16 bg-gradient-to-b from-transparent to-black/28"
 		></div>
 
-		<!-- Game type (always), then difficulty. Each type has its own colour and icon. -->
-		<div
-			class="absolute top-3 right-14 left-3 z-10 flex flex-wrap items-center gap-1.5 {compact
-				? 'max-sm:top-2 max-sm:left-2 max-sm:gap-1'
+		<!-- Game type chip -->
+		<span
+			class="absolute top-3 left-3 z-10 rounded-full border-2 border-white px-2.5 py-0.5 text-xs font-bold whitespace-nowrap text-gray-900 shadow-sm {game.type ===
+			'quiz'
+				? 'bg-secondary-lavender'
+				: 'bg-primary-400'} {compact
+				? 'max-sm:top-2 max-sm:left-2 max-sm:px-2 max-sm:text-[0.62rem]'
 				: ''}"
 		>
-			<span
-				class="inline-flex items-center gap-1 rounded-full border-2 border-white py-1 pr-2.5 pl-2 text-xs font-bold whitespace-nowrap text-white shadow-[0_3px_10px_rgba(0,0,0,0.28)] {compact
-					? 'max-sm:py-0.5 max-sm:pr-2 max-sm:pl-1.5 max-sm:text-[0.65rem]'
-					: ''} {game.type === 'quiz' ? 'bg-[#7c4ddb]' : 'bg-[#0f8f7e]'}"
-			>
-				<svg
-					viewBox="0 0 24 24"
-					class="h-3.5 w-3.5 {compact ? 'max-sm:h-3 max-sm:w-3' : ''}"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.4"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					{#if game.type === 'quiz'}
-						<path d="M9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.2-1.5 2.4" />
-						<path d="M12 18.5v.01" />
-					{:else}
-						<!-- a picture half hidden behind tiles -->
-						<rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
-						<rect x="13" y="3" width="8" height="8" rx="1.5" />
-						<rect x="3" y="13" width="8" height="8" rx="1.5" />
-						<rect x="13" y="13" width="8" height="8" rx="1.5" fill="currentColor" />
-					{/if}
-				</svg>
-				{game.type === 'quiz' ? 'ควิซ' : 'เปิดป้าย'}
-			</span>
-			{#if game.type !== 'quiz' && game.difficulty}
-				<span
-					class="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-1 text-[0.68rem] font-bold whitespace-nowrap text-gray-900 shadow-sm {compact
-						? 'max-sm:px-1.5 max-sm:py-0.5 max-sm:text-[0.6rem]'
-						: ''}"
-				>
-					<span
-						class="h-2 w-2 rounded-full"
-						style="background: {DIFFICULTY_COLOR[difficultyKey] ?? '#9ca3af'}"
-					></span>
-					{DIFFICULTY_LABEL[difficultyKey] ?? game.difficulty}
-				</span>
-			{/if}
-		</div>
+			{game.type === 'quiz' ? 'ควิซ' : 'เปิดป้าย'}
+		</span>
 
-		<!-- Glass panel -->
+		<!-- Glass panel, tinted by game type: peach = reveal, lavender = quiz -->
 		<div
-			class="absolute inset-x-0 bottom-0 z-10 flex h-[7.2rem] flex-col gap-[0.28rem] border-t border-white/35 bg-white/18 px-4 pt-[0.85rem] pb-[0.9rem] {compact
+			class="absolute inset-x-0 bottom-0 z-10 flex h-[7.2rem] flex-col gap-[0.28rem] border-t border-white/35 px-4 pt-[0.85rem] pb-[0.9rem] {game.type === 'quiz'
+				? 'bg-secondary-lavender/85'
+				: 'bg-primary-400/70'} {compact
 				? 'max-sm:h-[4.25rem] max-sm:gap-[0.15rem] max-sm:px-2.5 max-sm:pt-[0.5rem] max-sm:pb-[0.5rem]'
 				: ''}"
 		>
