@@ -17,9 +17,9 @@
 	} = $props();
 </script>
 
-<div class="relative flex justify-center overflow-hidden rounded-xl bg-primary-50/50 {framed
-		? 'h-full'
-		: ''} {className}">
+<div class="relative flex justify-center overflow-hidden rounded-xl {framed
+		? 'h-full bg-white/70'
+		: 'bg-primary-50/50'} {className}">
 	<img
 		src={url}
 		{alt}

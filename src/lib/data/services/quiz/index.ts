@@ -65,7 +65,7 @@ export default class QuizService {
 		sessionId: number,
 		sessionToken: string,
 		questionId: number,
-		optionId: number | null
+		optionId: number
 	): Promise<IQuizAnswerResponse | ErrRes> {
 		const res = await authFetch(`/api/quiz/sessions/${sessionId}/answer`, {
 			method: 'POST',

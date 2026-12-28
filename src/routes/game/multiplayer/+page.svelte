@@ -7,10 +7,16 @@
 	import RoomConfigForm from '$lib/components/multiplayer/RoomConfigForm.svelte';
 	import type { IRoomConfig } from '$lib/data/interface/multiplayer';
 
-	let config = $state<IRoomConfig>({ turnDurationSec: 30, gridSize: 5, maxReveal: 25, maxImagesPerPlayer: 3 });
+	let config = $state<IRoomConfig>({
+		turnDurationSec: 30,
+		gridSize: 5,
+		maxReveal: 25,
+		maxImagesPerPlayer: 3
+	});
 	let joinCode = $state('');
 	let creating = $state(false);
 	let error = $state('');
+	let joinError = $state('');
 	let showGuestModal = $state(false);
 	let pending: 'create' | null = null;
 
@@ -46,14 +52,26 @@
 		}
 	}
 
+	// "12345" is a guess-game room; "D12345" is a Draw Together room.
+	const isValidCode = $derived(/^D?\d{5}$/.test(joinCode));
+
+	function handleCodeInput(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const typed = input.value.toUpperCase().replace(/[^D0-9]/g, '');
+		joinCode = (typed.startsWith('D') ? 'D' : '') + typed.replace(/D/g, '').slice(0, 5);
+		input.value = joinCode;
+		joinError = '';
+	}
+
 	function handleJoin(e: SubmitEvent) {
 		e.preventDefault();
-		const code = joinCode.trim();
-		if (!/^\d{5}$/.test(code)) {
-			error = 'รหัสห้องต้องเป็นตัวเลข 5 หลัก';
+		if (!isValidCode) {
+			joinError = 'รหัสห้องต้องเป็นตัวเลข 5 หลัก';
 			return;
 		}
-		goto(`/game/multiplayer/lobby/${code}`);
+		goto(
+			joinCode.startsWith('D') ? `/game/draw/${joinCode}` : `/game/multiplayer/lobby/${joinCode}`
+		);
 	}
 </script>
 
@@ -78,41 +96,74 @@
 		<li>🏆 ทายถูกเร็วได้คะแนนเยอะ · รูปของคุณยิ่งยากแต่ยังมีคนทายได้ ยิ่งได้คะแนนโจทย์</li>
 	</ul>
 
-	<div class="w-full max-w-[36rem] rounded-2xl border border-primary-100 bg-white/80 p-5 shadow-sm">
-		<h2 class="mb-4 text-sm font-semibold text-gray-700">สร้างห้องใหม่</h2>
-		<RoomConfigForm {config} onChange={(patch) => (config = { ...config, ...patch })} />
-		<button
-			type="button"
-			onclick={handleCreate}
-			disabled={creating}
-			class="mt-5 w-full rounded-xl bg-primary-500 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:bg-btn-primary-disabled"
+	<!-- Create on the left, join on the right; stacked on small screens -->
+	<div class="flex w-full max-w-4xl flex-col gap-5 md:flex-row md:items-stretch md:gap-6">
+		<section
+			class="min-w-0 flex-1 rounded-2xl border border-primary-100 bg-white/80 p-5 shadow-sm"
+			aria-labelledby="create-title"
 		>
-			{creating ? 'กำลังสร้างห้อง...' : 'สร้างห้อง'}
-		</button>
+			<h2 id="create-title" class="mb-4 text-base font-bold text-gray-800">สร้างห้องใหม่</h2>
+			<RoomConfigForm {config} onChange={(patch) => (config = { ...config, ...patch })} />
+			<button
+				type="button"
+				onclick={handleCreate}
+				disabled={creating}
+				class="mt-5 w-full cursor-pointer rounded-xl bg-primary-500 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-default disabled:bg-btn-primary-disabled"
+			>
+				{creating ? 'กำลังสร้างห้อง...' : 'สร้างห้อง'}
+			</button>
+			{#if error}
+				<p class="mt-3 rounded-xl bg-red-50 px-4 py-2 text-sm text-red-600" role="alert">{error}</p>
+			{/if}
+		</section>
+
+		<div class="flex items-center gap-3 md:flex-col" aria-hidden="true">
+			<span class="h-px flex-1 bg-primary-300 md:h-auto md:w-px"></span>
+			<span class="text-sm font-medium text-gray-400">หรือ</span>
+			<span class="h-px flex-1 bg-primary-300 md:h-auto md:w-px"></span>
+		</div>
+
+		<section
+			class="flex min-w-0 flex-1 flex-col justify-center rounded-2xl border border-primary-100 bg-white/80 p-5 shadow-sm"
+			aria-labelledby="join-title"
+		>
+			<form onsubmit={handleJoin} class="flex flex-col gap-3">
+				<div class="flex flex-col items-center gap-1 text-center">
+					<span class="text-4xl" aria-hidden="true">🔑</span>
+					<h2 id="join-title" class="text-base font-bold text-gray-800">เข้าร่วมห้อง</h2>
+					<p class="text-sm text-gray-500">ใส่รหัสห้องที่ได้จากเพื่อน</p>
+				</div>
+				<label for="room-code" class="text-xs font-semibold text-gray-600">รหัสห้อง</label>
+				<input
+					id="room-code"
+					type="text"
+					autocomplete="off"
+					maxlength="6"
+					value={joinCode}
+					oninput={handleCodeInput}
+					placeholder="12345"
+					aria-invalid={joinError !== ''}
+					class="-mt-2 w-full min-w-0 rounded-xl border-2 border-primary-300 bg-white px-3 py-4 text-center font-mono text-3xl font-bold tracking-[0.35em] text-gray-900 shadow-inner transition outline-none placeholder:text-gray-200 hover:border-primary-500 focus:border-primary-500 focus:ring-4 focus:ring-primary-100"
+				/>
+				{#if joinError}
+					<p class="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-600" role="alert">
+						{joinError}
+					</p>
+				{/if}
+				<button
+					type="submit"
+					disabled={!isValidCode}
+					class="w-full cursor-pointer rounded-xl bg-primary-500 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-400 active:bg-primary-600 disabled:cursor-default disabled:bg-btn-primary-disabled"
+				>
+					เข้าร่วม
+				</button>
+			</form>
+		</section>
 	</div>
-
-	<form
-		onsubmit={handleJoin}
-		class="flex w-full max-w-[36rem] gap-2 rounded-2xl border border-primary-100 bg-white/80 p-3 shadow-sm"
-	>
-		<input
-			type="text"
-			inputmode="numeric"
-			maxlength="5"
-			bind:value={joinCode}
-			placeholder="มีรหัสห้องแล้ว? ใส่ 5 หลัก"
-			class="flex-1 rounded-xl bg-transparent px-3 text-sm outline-none"
-		/>
-		<button
-			type="submit"
-			class="rounded-xl border border-primary-500 px-5 py-2 text-sm font-semibold text-primary-600 hover:bg-primary-100"
-			>เข้าร่วม</button
-		>
-	</form>
-
-	{#if error}
-		<p class="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-600">{error}</p>
-	{/if}
 </div>
 
-<GuestNameModal bind:open={showGuestModal} onConfirm={handleGuestConfirm} onCancel={() => (pending = null)} />
+<GuestNameModal
+	bind:open={showGuestModal}
+	onConfirm={handleGuestConfirm}
+	onCancel={() => (pending = null)}
+/>

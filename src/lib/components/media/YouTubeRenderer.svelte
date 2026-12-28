@@ -57,7 +57,7 @@
 >
 	<div
 		class="relative z-10 mx-auto aspect-video w-full overflow-hidden rounded-xl bg-gray-900 shadow-sm {framed
-			? 'max-w-[calc(var(--option-media-h)*16/9)]'
+			? 'max-w-[min(calc(var(--option-media-h)*16/9),calc(100%-4rem))]'
 			: compact
 				? 'max-w-[32rem]'
 				: 'max-w-[56rem]'}"

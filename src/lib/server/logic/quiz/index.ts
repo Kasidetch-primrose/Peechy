@@ -40,7 +40,6 @@ export class QuizError extends Error {
 }
 
 const SCORE_CORRECT = 100;
-const TIMER_GRACE_MS = 2000;
 const MAX_QUESTIONS = 100;
 const MAX_QUESTION_TEXT = 500;
 const MAX_EXPLANATION = 1000;
@@ -49,8 +48,6 @@ const MAX_QUESTION_MEDIA = 1;
 const MAX_OPTION_MEDIA = 1;
 const MIN_OPTIONS = 2;
 const MAX_OPTIONS = 6;
-const MIN_TIME_LIMIT = 5;
-const MAX_TIME_LIMIT = 300;
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -69,7 +66,6 @@ interface ValidatedQuestion {
 	id?: number;
 	questionText: string | null;
 	explanation: string | null;
-	timeLimit: number | null;
 	media: NormalizedMedia[];
 	options: ValidatedOption[];
 }
@@ -90,18 +86,6 @@ function cleanText(v: unknown): string | null {
 	if (typeof v !== 'string') return null;
 	const t = v.trim();
 	return t.length ? t : null;
-}
-
-function validateTimeLimit(v: unknown, label: string): number | null {
-	if (v === null || v === undefined || v === '') return null;
-	const n = Number(v);
-	if (!Number.isInteger(n) || n < MIN_TIME_LIMIT || n > MAX_TIME_LIMIT) {
-		throw new QuizError(
-			400,
-			`${label}ต้องเป็นตัวเลข ${MIN_TIME_LIMIT}–${MAX_TIME_LIMIT} วินาที หรือไม่จำกัด`
-		);
-	}
-	return n;
 }
 
 function validateMediaList(raw: unknown, max: number, label: string): NormalizedMedia[] {
@@ -176,7 +160,6 @@ export function validateQuizInput(raw: unknown): ValidatedQuiz {
 		if (explanation && explanation.length > MAX_EXPLANATION) {
 			throw new QuizError(400, `${qLabel}: คำอธิบายเฉลยต้องไม่เกิน ${MAX_EXPLANATION} ตัวอักษร`);
 		}
-		const timeLimit = validateTimeLimit(q.timeLimit, `${qLabel} เวลาจำกัด`);
 		const qMedia = validateMediaList(q.media, MAX_QUESTION_MEDIA, qLabel);
 		if (!questionText && qMedia.length === 0) {
 			throw new QuizError(400, `${qLabel}: ต้องมีข้อความคำถามหรือสื่ออย่างน้อย 1 อย่าง`);
@@ -216,7 +199,7 @@ export function validateQuizInput(raw: unknown): ValidatedQuiz {
 		}
 
 		const id = typeof q.id === 'number' && Number.isInteger(q.id) && q.id > 0 ? q.id : undefined;
-		return { id, questionText, explanation, timeLimit, media: qMedia, options };
+		return { id, questionText, explanation, media: qMedia, options };
 	});
 
 	return {
@@ -433,7 +416,6 @@ export async function createQuiz(
 					gameId: created.id,
 					questionText: q.questionText,
 					explanation: q.explanation,
-					timeLimit: q.timeLimit,
 					orderIndex: qi
 				})
 				.returning({ id: quizQuestions.id });
@@ -488,7 +470,6 @@ export async function getQuizForEdit(gameId: number): Promise<IQuizEditDoc | nul
 			id: quizQuestions.id,
 			questionText: quizQuestions.questionText,
 			explanation: quizQuestions.explanation,
-			timeLimit: quizQuestions.timeLimit,
 			orderIndex: quizQuestions.orderIndex
 		})
 		.from(quizQuestions)
@@ -536,7 +517,6 @@ export async function getQuizForEdit(gameId: number): Promise<IQuizEditDoc | nul
 			id: q.id,
 			questionText: q.questionText,
 			explanation: q.explanation,
-			timeLimit: q.timeLimit,
 			orderIndex: q.orderIndex,
 			media: qMediaMap.get(q.id) ?? [],
 			options: (optionsByQ.get(q.id) ?? []).map((o) => ({
@@ -619,7 +599,6 @@ export async function updateQuiz(gameId: number, raw: unknown): Promise<{ id: nu
 					.set({
 						questionText: q.questionText,
 						explanation: q.explanation,
-						timeLimit: q.timeLimit,
 						orderIndex: qi
 					})
 					.where(eq(quizQuestions.id, questionId));
@@ -630,7 +609,6 @@ export async function updateQuiz(gameId: number, raw: unknown): Promise<{ id: nu
 						gameId,
 						questionText: q.questionText,
 						explanation: q.explanation,
-						timeLimit: q.timeLimit,
 						orderIndex: qi
 					})
 					.returning({ id: quizQuestions.id });
@@ -865,32 +843,19 @@ export async function getCurrentQuestion(
 	const [qRow] = await db
 		.select({
 			id: quizQuestions.id,
-			questionText: quizQuestions.questionText,
-			timeLimit: quizQuestions.timeLimit
+			questionText: quizQuestions.questionText
 		})
 		.from(quizQuestions)
 		.where(and(eq(quizQuestions.id, questionId), isNull(quizQuestions.deletedAt)));
 
 	if (!qRow) throw new QuizError(404, 'ไม่พบคำถามข้อนี้ (อาจถูกลบไปแล้ว)');
 
-	// Set startedAt only once per question atomically
-	let startedAt = session.currentQuestionStartedAt;
-	if (!startedAt) {
-		const now = new Date();
-		const [updated] = await db
+	// Remember when the question was first shown (for time_taken_ms)
+	if (!session.currentQuestionStartedAt) {
+		await db
 			.update(quizSessions)
-			.set({ currentQuestionStartedAt: now })
-			.where(and(eq(quizSessions.id, sessionId), isNull(quizSessions.currentQuestionStartedAt)))
-			.returning({ currentQuestionStartedAt: quizSessions.currentQuestionStartedAt });
-		if (updated?.currentQuestionStartedAt) {
-			startedAt = updated.currentQuestionStartedAt;
-		} else {
-			const [fresh] = await db
-				.select({ currentQuestionStartedAt: quizSessions.currentQuestionStartedAt })
-				.from(quizSessions)
-				.where(eq(quizSessions.id, sessionId));
-			startedAt = fresh?.currentQuestionStartedAt ?? now;
-		}
+			.set({ currentQuestionStartedAt: new Date() })
+			.where(and(eq(quizSessions.id, sessionId), isNull(quizSessions.currentQuestionStartedAt)));
 	}
 
 	// Player-safe select: NO isCorrect!
@@ -930,8 +895,6 @@ export async function getCurrentQuestion(
 			index: session.currentIndex,
 			totalQuestions: session.totalQuestions,
 			questionText: qRow.questionText,
-			timeLimit: qRow.timeLimit,
-			startedAt: startedAt.toISOString(),
 			media: qMediaMap.get(qRow.id) ?? [],
 			options
 		}
@@ -950,9 +913,8 @@ export async function submitAnswer(
 	if (!Number.isInteger(questionId) || questionId <= 0) {
 		throw new QuizError(400, 'questionId ไม่ถูกต้อง');
 	}
-	const optionIdRaw = body.optionId;
-	const optionId = optionIdRaw === null || optionIdRaw === undefined ? null : Number(optionIdRaw);
-	if (optionId !== null && (!Number.isInteger(optionId) || optionId <= 0)) {
+	const optionId = Number(body.optionId);
+	if (!Number.isInteger(optionId) || optionId <= 0) {
 		throw new QuizError(400, 'optionId ไม่ถูกต้อง');
 	}
 
@@ -994,8 +956,7 @@ export async function submitAnswer(
 		const [qRow] = await tx
 			.select({
 				id: quizQuestions.id,
-				explanation: quizQuestions.explanation,
-				timeLimit: quizQuestions.timeLimit
+				explanation: quizQuestions.explanation
 			})
 			.from(quizQuestions)
 			.where(and(eq(quizQuestions.id, questionId), isNull(quizQuestions.deletedAt)));
@@ -1009,26 +970,20 @@ export async function submitAnswer(
 		const correctOption = options.find((o) => o.isCorrect);
 		if (!correctOption) throw new QuizError(500, 'คำถามนี้ไม่มีคำตอบที่ถูกต้อง');
 
-		if (optionId !== null && !options.some((o) => o.id === optionId)) {
+		if (!options.some((o) => o.id === optionId)) {
 			throw new QuizError(400, 'ตัวเลือกไม่ถูกต้อง');
 		}
 
 		const now = new Date();
 		const startedAt = session.currentQuestionStartedAt ?? now;
 		const timeTakenMs = Math.max(0, now.getTime() - startedAt.getTime());
-		const effectiveTimeLimit = qRow.timeLimit;
-		const overTime =
-			effectiveTimeLimit !== null && timeTakenMs > effectiveTimeLimit * 1000 + TIMER_GRACE_MS;
-
-		const timedOut = optionId === null || overTime;
-		const selectedOptionId = timedOut ? null : optionId;
-		const isCorrect = !timedOut && selectedOptionId === correctOption.id;
+		const isCorrect = optionId === correctOption.id;
 		const points = isCorrect ? SCORE_CORRECT : 0;
 
 		await tx.insert(quizSessionAnswers).values({
 			sessionId,
 			questionId,
-			selectedOptionId,
+			selectedOptionId: optionId,
 			isCorrect,
 			score: points,
 			timeTakenMs,
@@ -1054,7 +1009,6 @@ export async function submitAnswer(
 		return {
 			status: 'success',
 			isCorrect,
-			timedOut,
 			correctOptionId: correctOption.id,
 			explanation: qRow.explanation,
 			score: points,
@@ -1145,7 +1099,6 @@ export async function getSessionResult(
 			selectedOptionId: a?.selectedOptionId ?? null,
 			correctOptionId: correct?.id ?? null,
 			isCorrect: a?.isCorrect ?? false,
-			timedOut: a ? a.selectedOptionId === null : true,
 			score: a?.score ?? 0,
 			timeTakenMs: a?.timeTakenMs ?? null
 		};

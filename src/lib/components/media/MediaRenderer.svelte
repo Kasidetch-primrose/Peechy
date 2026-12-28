@@ -17,6 +17,7 @@
 		media,
 		compact = false,
 		framed = false,
+		hideName = false,
 		alt = '',
 		class: className = ''
 	}: {
@@ -27,6 +28,8 @@
 		 * --option-media-h CSS variable to the same value.
 		 */
 		framed?: boolean;
+		/** Don't show a sound's file name (it can give the answer away in a game). */
+		hideName?: boolean;
 		alt?: string;
 		class?: string;
 	} = $props();
@@ -36,8 +39,10 @@
 	<AudioRenderer
 		url={media.url}
 		label={media.originalName ?? null}
+		{hideName}
 		durationMs={media.durationMs ?? null}
 		{compact}
+		{framed}
 		class={className}
 	/>
 {:else if media.kind === 'youtube'}

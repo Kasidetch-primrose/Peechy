@@ -18,7 +18,6 @@ export interface IQuizQuestionInput {
 	id?: number;
 	questionText: string | null;
 	explanation?: string | null;
-	timeLimit?: number | null;
 	media: IQuizMediaInput[];
 	options: IQuizOptionInput[];
 }
@@ -59,7 +58,6 @@ export interface IQuizQuestionEdit {
 	id: number;
 	questionText: string | null;
 	explanation: string | null;
-	timeLimit: number | null;
 	orderIndex: number;
 	media: IQuizMediaItem[];
 	options: IQuizOptionEdit[];
@@ -92,8 +90,6 @@ export interface IQuizPlayQuestion {
 	index: number;
 	totalQuestions: number;
 	questionText: string | null;
-	timeLimit: number | null; // effective time limit in seconds (null = unlimited)
-	startedAt: string; // ISO timestamp from server
 	media: IQuizMediaItem[];
 	options: IQuizPlayOption[];
 }
@@ -117,7 +113,6 @@ export interface IQuizCurrentResponse {
 export interface IQuizAnswerResponse {
 	status: 'success';
 	isCorrect: boolean;
-	timedOut: boolean;
 	correctOptionId: number;
 	explanation: string | null;
 	score: number;
@@ -143,7 +138,6 @@ export interface IQuizResultItem {
 	selectedOptionId: number | null;
 	correctOptionId: number | null;
 	isCorrect: boolean;
-	timedOut: boolean;
 	score: number;
 	timeTakenMs: number | null;
 }

@@ -662,43 +662,25 @@
 								</div>
 							{/if}
 
-							<!-- Question text + per-question time limit -->
-							<div class="grid gap-3 sm:grid-cols-[1fr_9rem]">
-								<div class="flex flex-col gap-1">
-									<label for="q-text-{q._id}" class="text-xs font-medium text-gray-600">
-										คำถาม ({q.questionText.length}/{MAX_QUESTION_TEXT})
-									</label>
-									<textarea
-										id="q-text-{q._id}"
-										rows="2"
-										maxlength={MAX_QUESTION_TEXT}
-										value={q.questionText}
-										oninput={(e) =>
-											updateQuestionField(
-												q._id,
-												'questionText',
-												(e.target as HTMLTextAreaElement).value
-											)}
-										placeholder="พิมพ์คำถาม (หรือเว้นว่างถ้าใช้รูป/เสียง/วิดีโอแทน)"
-										class="resize-none rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-									></textarea>
-								</div>
-								<div class="flex flex-col gap-1">
-									<label for="q-time-{q._id}" class="text-xs font-medium text-gray-600">
-										เวลาเฉพาะข้อ (วิ)
-									</label>
-									<input
-										id="q-time-{q._id}"
-										type="number"
-										min="5"
-										max="300"
-										value={q.timeLimit}
-										oninput={(e) =>
-											updateQuestionField(q._id, 'timeLimit', (e.target as HTMLInputElement).value)}
-										placeholder="ไม่จำกัด"
-										class="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-									/>
-								</div>
+							<!-- Question text -->
+							<div class="flex flex-col gap-1">
+								<label for="q-text-{q._id}" class="text-xs font-medium text-gray-600">
+									คำถาม ({q.questionText.length}/{MAX_QUESTION_TEXT})
+								</label>
+								<textarea
+									id="q-text-{q._id}"
+									rows="2"
+									maxlength={MAX_QUESTION_TEXT}
+									value={q.questionText}
+									oninput={(e) =>
+										updateQuestionField(
+											q._id,
+											'questionText',
+											(e.target as HTMLTextAreaElement).value
+										)}
+									placeholder="พิมพ์คำถาม"
+									class="resize-none rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+								></textarea>
 							</div>
 
 							<!-- Question Media Strip -->
@@ -839,7 +821,7 @@
 												value={o.text}
 												oninput={(e) =>
 													updateOptionText(q._id, o._id, (e.target as HTMLInputElement).value)}
-												placeholder="ข้อความตัวเลือก {OPTION_LETTERS[oi]} (หรือใส่สื่อ)"
+												placeholder="ตัวเลือก {OPTION_LETTERS[oi]}"
 												class="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-primary-400"
 											/>
 

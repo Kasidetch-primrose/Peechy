@@ -105,7 +105,7 @@
 <header
 	class="sticky top-0 z-50 border-b border-primary-200/60 bg-primary-100/80 shadow-sm shadow-primary-200/40 backdrop-blur-md"
 >
-	<nav class="mx-auto flex max-w-6xl items-center justify-between px-lg py-sm">
+	<nav class="mx-auto flex max-w-[90rem] items-center justify-between px-lg py-sm">
 		<!-- Logo -->
 		<a
 			href="/"

@@ -189,7 +189,7 @@
 			<button
 				type="button"
 				onclick={() => goto('/game/create?type=reveal')}
-				class="group flex h-full w-full flex-col items-start gap-4 rounded-3xl border-2 border-primary-100 bg-white/90 p-7 text-left shadow-[0_8px_28px_rgba(255,155,115,0.16)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-1 hover:border-primary-300 hover:shadow-[0_14px_34px_rgba(255,155,115,0.24)] active:translate-y-0"
+				class="group flex h-full w-full cursor-pointer flex-col items-start gap-4 rounded-3xl border-2 border-primary-100 bg-white/90 p-7 text-left shadow-[0_8px_28px_rgba(255,155,115,0.16)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-1 hover:border-primary-300 hover:shadow-[0_14px_34px_rgba(255,155,115,0.24)] active:translate-y-0"
 			>
 				<div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary-100 to-secondary-coral text-3xl shadow-sm transition-transform group-hover:scale-105">
 					🖼️
@@ -211,7 +211,7 @@
 			<button
 				type="button"
 				onclick={() => goto('/game/create/quiz')}
-				class="group flex h-full w-full flex-col items-start gap-4 rounded-3xl border-2 border-primary-100 bg-white/90 p-7 text-left shadow-[0_8px_28px_rgba(255,155,115,0.16)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-1 hover:border-primary-300 hover:shadow-[0_14px_34px_rgba(255,155,115,0.24)] active:translate-y-0"
+				class="group flex h-full w-full cursor-pointer flex-col items-start gap-4 rounded-3xl border-2 border-primary-100 bg-white/90 p-7 text-left shadow-[0_8px_28px_rgba(255,155,115,0.16)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-1 hover:border-primary-300 hover:shadow-[0_14px_34px_rgba(255,155,115,0.24)] active:translate-y-0"
 			>
 				<div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FFE4A0] to-[#FFAAB0] text-3xl shadow-sm transition-transform group-hover:scale-105">
 					📝

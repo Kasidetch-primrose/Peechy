@@ -50,7 +50,7 @@ export const quizQuestions = pgTable(
 		gameId: integer('game_id').notNull(),
 		questionText: text('question_text'),
 		explanation: text('explanation'),
-		timeLimit: integer('time_limit'), // seconds; null = unlimited
+		timeLimit: integer('time_limit'), // unused: quizzes have no timer
 		orderIndex: integer('order_index').default(0).notNull()
 	},
 	(t) => [

@@ -39,7 +39,6 @@ export interface QuizQuestionDraft {
 	dbId?: number;
 	questionText: string;
 	explanation: string;
-	timeLimit: string; // empty string = unlimited
 	media: QuizMediaDraft[];
 	options: QuizOptionDraft[];
 }
@@ -77,7 +76,6 @@ export function makeQuestion(): QuizQuestionDraft {
 		_id: crypto.randomUUID(),
 		questionText: '',
 		explanation: '',
-		timeLimit: '',
 		media: [],
 		options: [makeOption(true), makeOption(false), makeOption(false), makeOption(false)]
 	};
@@ -160,7 +158,6 @@ export async function loadQuizEdit(id: number) {
 				dbId: q.id,
 				questionText: q.questionText ?? '',
 				explanation: q.explanation ?? '',
-				timeLimit: q.timeLimit != null ? String(q.timeLimit) : '',
 				media: q.media.map((m) => ({
 					_id: crypto.randomUUID(),
 					kind: m.kind,
@@ -270,7 +267,6 @@ export function duplicateQuestion(qId: string) {
 			_id: crypto.randomUUID(),
 			questionText: src.questionText,
 			explanation: src.explanation,
-			timeLimit: src.timeLimit,
 			media: src.media.map((m) => ({ ...m, _id: crypto.randomUUID() })),
 			options: src.options.map((o) => ({
 				_id: crypto.randomUUID(),
@@ -421,14 +417,6 @@ export function removeOptionMedia(qId: string, oId: string, mediaDraftId: string
 }
 
 // ── Validation ───────────────────────────────────────────────────────────────
-function validateTimeStr(v: string, label: string): string | null {
-	const t = v.trim();
-	if (!t) return null;
-	const n = Number(t);
-	if (!Number.isInteger(n) || n < 5 || n > 300) return `${label}ต้องเป็นจำนวนเต็ม 5–300 วินาที`;
-	return null;
-}
-
 export function validateQuestion(q: QuizQuestionDraft): string[] {
 	const errs: string[] = [];
 	const text = q.questionText.trim();
@@ -438,8 +426,6 @@ export function validateQuestion(q: QuizQuestionDraft): string[] {
 	if (q.explanation.trim().length > MAX_EXPLANATION) {
 		errs.push(`คำอธิบายเฉลยยาวเกิน ${MAX_EXPLANATION} ตัวอักษร`);
 	}
-	const tErr = validateTimeStr(q.timeLimit, 'เวลาจำกัด');
-	if (tErr) errs.push(tErr);
 	if (q.options.length < MIN_OPTIONS || q.options.length > MAX_OPTIONS) {
 		errs.push(`ต้องมีตัวเลือก ${MIN_OPTIONS}–${MAX_OPTIONS} ข้อ`);
 	}
@@ -501,7 +487,6 @@ export async function submitQuiz(editId: number | null) {
 			id: q.dbId,
 			questionText: q.questionText.trim() || null,
 			explanation: q.explanation.trim() || null,
-			timeLimit: q.timeLimit.trim() ? Number(q.timeLimit.trim()) : null,
 			media: q.media.map(toMediaInput),
 			options: q.options.map((o) => ({
 				id: o.dbId,

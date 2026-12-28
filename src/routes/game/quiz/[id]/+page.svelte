@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { onDestroy } from 'svelte';
 	import MediaRenderer from '$lib/components/media/MediaRenderer.svelte';
 	import {
 		quizPlayStore,
@@ -22,53 +21,6 @@
 		return () => resetQuizPlayStore();
 	});
 
-	// ── Server-synced countdown timer ─────────────────────────────────────────
-	let remainingSec = $state<number | null>(null);
-	let timer: ReturnType<typeof setInterval> | null = null;
-	let autoSubmittedForId: number | null = null;
-
-	function stopTimer() {
-		if (timer) {
-			clearInterval(timer);
-			timer = null;
-		}
-	}
-
-	$effect(() => {
-		const phase = $quizPlayStore.phase;
-		const q = $quizPlayStore.question;
-		stopTimer();
-		if (phase !== 'playing' || !q || !q.timeLimit) {
-			remainingSec = null;
-			return;
-		}
-
-		const startedMs = Date.parse(q.startedAt);
-		const limitMs = q.timeLimit * 1000;
-
-		const tick = () => {
-			const leftMs = Math.max(0, limitMs - (Date.now() - startedMs));
-			remainingSec = Math.ceil(leftMs / 1000);
-			if (leftMs <= 0 && autoSubmittedForId !== q.id) {
-				autoSubmittedForId = q.id;
-				stopTimer();
-				submitCurrentAnswer(null);
-			}
-		};
-		tick();
-		timer = setInterval(tick, 250);
-
-		return () => stopTimer();
-	});
-
-	onDestroy(() => stopTimer());
-
-	const timerPct = $derived.by(() => {
-		const limit = $quizPlayStore.question?.timeLimit;
-		if (!limit || remainingSec === null) return 0;
-		return Math.min(100, Math.max(0, (remainingSec / limit) * 100));
-	});
-
 	const progressPct = $derived.by(() => {
 		const total = $quizPlayStore.totalQuestions || 1;
 		const idx = $quizPlayStore.question?.index ?? 0;
@@ -77,7 +29,21 @@
 	});
 
 	/** Height of the media frame in every answer option. Change it here (e.g. '12.5rem'). */
+	const hasOptionMedia = $derived(
+		$quizPlayStore.question?.options.some((o) => o.media.length > 0) ?? false
+	);
+
 	const OPTION_MEDIA_HEIGHT = '16rem';
+
+	/** One pastel colour per option letter, A–F. Full class names so Tailwind sees them. */
+	const OPTION_THEMES = [
+		{ card: 'border-secondary-coral bg-secondary-coral/15', badge: 'bg-secondary-coral' },
+		{ card: 'border-secondary-sky bg-secondary-sky/15', badge: 'bg-secondary-sky' },
+		{ card: 'border-secondary-yellow bg-secondary-yellow/20', badge: 'bg-secondary-yellow' },
+		{ card: 'border-secondary-mint bg-secondary-mint/15', badge: 'bg-secondary-mint' },
+		{ card: 'border-secondary-lavender bg-secondary-lavender/15', badge: 'bg-secondary-lavender' },
+		{ card: 'border-primary-300 bg-primary-50', badge: 'bg-primary-200' }
+	];
 </script>
 
 <svelte:head>
@@ -153,26 +119,6 @@
 					style="width: {progressPct}%"
 				></div>
 			</div>
-
-			{#if q.timeLimit && remainingSec !== null && !isFeedback}
-				<div class="flex items-center gap-2 px-1">
-					<span
-						class="min-w-12 text-xs font-bold {remainingSec <= 5
-							? 'animate-pulse text-red-500'
-							: 'text-gray-600'}"
-					>
-						⏱ {remainingSec}s
-					</span>
-					<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-white/80 shadow-inner">
-						<div
-							class="h-full rounded-full transition-[width] duration-200 {remainingSec <= 5
-								? 'bg-red-500'
-								: 'bg-primary-400'}"
-							style="width: {timerPct}%"
-						></div>
-					</div>
-				</div>
-			{/if}
 		</div>
 
 		<!-- Question Card -->
@@ -191,7 +137,7 @@
 				{#if q.media.length > 0}
 					<div class="mt-3 grid gap-2 {q.media.length === 1 ? 'grid-cols-1' : 'sm:grid-cols-2'}">
 						{#each q.media as m (m.id)}
-							<MediaRenderer media={m} compact />
+							<MediaRenderer media={m} compact hideName />
 						{/each}
 					</div>
 				{/if}
@@ -199,37 +145,59 @@
 				<!-- Options -->
 				<div
 					style:--option-media-h={OPTION_MEDIA_HEIGHT}
-					class="mt-4 grid gap-2 {q.options.some((o) => o.media.length > 0)
-						? 'sm:grid-cols-2'
-						: 'grid-cols-1'}"
+					class="mt-5 grid gap-3 {hasOptionMedia ? 'sm:grid-cols-2' : 'grid-cols-1'}"
 				>
 					{#each q.options as o, oi (o.id)}
+						{@const theme = OPTION_THEMES[oi % OPTION_THEMES.length]}
 						{@const isSelected = $quizPlayStore.selectedOptionId === o.id}
 						{@const isCorrectOpt = isFeedback && fb?.correctOptionId === o.id}
 						{@const isWrongSelected = isFeedback && isSelected && !isCorrectOpt}
+						{@const textInFrame = hasOptionMedia && o.media.length === 0}
 						<div
-							class="relative flex min-w-0 flex-col gap-1.5 rounded-2xl border-2 p-2.5 transition {isCorrectOpt
-								? 'border-success bg-success/15'
+							class="relative flex min-w-0 flex-col gap-2.5 rounded-3xl border-2 p-3 transition duration-200 {isCorrectOpt
+								? 'border-success bg-success/20 ring-4 ring-success/30'
 								: isWrongSelected
-									? 'border-red-400 bg-red-50'
-									: isSelected
-										? 'border-primary-500 bg-primary-50 shadow-sm'
-										: 'border-gray-200 bg-white hover:border-primary-300'}"
+									? 'border-red-400 bg-red-50 ring-4 ring-red-200'
+									: isFeedback
+										? `${theme.card} opacity-55`
+										: isSelected
+											? 'z-10 scale-[1.03] border-primary-600 bg-primary-200 shadow-xl ring-4 shadow-primary-500/40 ring-primary-500'
+											: `${theme.card} hover:-translate-y-0.5 hover:shadow-md ${$quizPlayStore.selectedOptionId !== null ? 'opacity-55 saturate-50 hover:opacity-100 hover:saturate-100' : ''}`}"
 						>
+							{#if isSelected && !isFeedback}
+								<span
+									class="pointer-events-none absolute -top-3.5 right-4 z-20 flex animate-pop-in items-center gap-1 rounded-full border-2 border-white bg-primary-600 px-3 py-1 text-xs font-bold text-white shadow-md"
+								>
+									✓ เลือกแล้ว
+								</span>
+							{/if}
 							<!-- The select button's ::after covers the whole card, so a click anywhere picks the
 							     option. Audio and video controls sit above it (z-10) and never pick. -->
-							{#if o.media.length > 0}
-								<div class="flex flex-col gap-1.5">
-									{#each o.media as m (m.id)}
-										<div class="flex h-(--option-media-h) flex-col justify-center">
-											<MediaRenderer
-												media={m}
-												compact
-												framed
-												class={m.kind === 'audio' ? 'relative z-10' : ''}
-											/>
-										</div>
-									{/each}
+							{#each o.media as m (m.id)}
+								<div class="flex h-(--option-media-h) flex-col justify-center">
+									<MediaRenderer
+										media={m}
+										compact
+										framed
+										hideName
+										class={m.kind === 'audio' ? 'relative z-10' : ''}
+									/>
+								</div>
+							{/each}
+							{#if textInFrame}
+								<!-- A text-only option beside picture ones: its text fills the frame -->
+								<div
+									class="flex min-h-(--option-media-h) items-center justify-center rounded-xl bg-white/70 p-5"
+									aria-hidden="true"
+								>
+									<p
+										class="min-w-0 text-center font-bold wrap-anywhere text-gray-900 {(o.text
+											?.length ?? 0) > 60
+											? 'text-base'
+											: 'text-2xl'}"
+									>
+										{o.text}
+									</p>
 								</div>
 							{/if}
 
@@ -237,23 +205,26 @@
 								type="button"
 								disabled={isFeedback || $quizPlayStore.submitting}
 								onclick={() => selectOption(o.id)}
-								class="flex w-full items-center gap-3 rounded-xl px-1 py-1 text-left after:absolute after:inset-0 after:rounded-2xl after:content-[''] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 enabled:cursor-pointer disabled:cursor-default"
+								aria-pressed={isSelected}
+								class="mt-auto flex w-full items-center gap-3 rounded-2xl text-left after:absolute after:inset-0 after:rounded-3xl after:content-[''] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 enabled:cursor-pointer disabled:cursor-default"
 							>
 								<span
-									class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold transition {isCorrectOpt
+									class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-base font-bold shadow-sm transition {isCorrectOpt
 										? 'bg-success text-white'
 										: isWrongSelected
 											? 'bg-red-500 text-white'
 											: isSelected
-												? 'bg-primary-500 text-white'
-												: 'bg-gray-100 text-gray-700'}"
+												? 'bg-primary-600 text-white'
+												: `${theme.badge} text-gray-900`}"
 								>
 									{#if isCorrectOpt}✓{:else if isWrongSelected}✕{:else}{OPTION_LETTERS[oi]}{/if}
 								</span>
 								<span
-									class="min-w-0 flex-1 text-sm font-medium wrap-anywhere text-gray-800 sm:text-base"
+									class="min-w-0 flex-1 text-sm font-semibold wrap-anywhere text-gray-800 sm:text-base {textInFrame
+										? 'sr-only'
+										: ''}"
 								>
-									{o.text ?? (o.media.length > 0 ? `เลือกตัวเลือก ${OPTION_LETTERS[oi]}` : '')}
+									{o.text ?? `ตัวเลือก ${OPTION_LETTERS[oi]}`}
 								</span>
 							</button>
 						</div>
@@ -271,16 +242,12 @@
 					<div
 						class="mt-5 rounded-2xl border p-4 {fb.isCorrect
 							? 'border-success/60 bg-success/15 text-gray-900'
-							: fb.timedOut
-								? 'border-amber-300 bg-amber-50 text-amber-900'
-								: 'border-red-200 bg-red-50 text-red-900'}"
+							: 'border-red-200 bg-red-50 text-red-900'}"
 					>
 						<div class="flex items-center justify-between gap-2">
 							<span class="text-base font-bold">
 								{#if fb.isCorrect}
 									🎉 ถูกต้อง! +{fb.score} คะแนน
-								{:else if fb.timedOut}
-									⏱ หมดเวลา! (0 คะแนน)
 								{:else}
 									😅 ยังไม่ถูก (0 คะแนน)
 								{/if}
@@ -379,18 +346,16 @@
 							<span
 								class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold {item.isCorrect
 									? 'bg-success/20 text-green-700'
-									: item.timedOut
-										? 'bg-amber-100 text-amber-700'
-										: 'bg-red-100 text-red-600'}"
+									: 'bg-red-100 text-red-600'}"
 							>
-								{#if item.isCorrect}ถูก (+{item.score}){:else if item.timedOut}หมดเวลา{:else}ผิด{/if}
+								{#if item.isCorrect}ถูก (+{item.score}){:else}ผิด{/if}
 							</span>
 						</div>
 
 						{#if item.questionMedia.length > 0}
 							<div class="mt-2.5 grid gap-2 sm:grid-cols-2">
 								{#each item.questionMedia as m (m.id)}
-									<MediaRenderer media={m} compact />
+									<MediaRenderer media={m} compact hideName />
 								{/each}
 							</div>
 						{/if}

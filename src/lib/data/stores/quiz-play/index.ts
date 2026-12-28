@@ -219,13 +219,13 @@ export function selectOption(optionId: number) {
 	});
 }
 
-export async function submitCurrentAnswer(overrideOptionId?: number | null) {
+export async function submitCurrentAnswer() {
 	const s = get(quizPlayStore);
 	if (s.phase !== 'playing' || s.submitting || !s.sessionId || !s.sessionToken || !s.question) {
 		return;
 	}
-	const optionId = overrideOptionId !== undefined ? overrideOptionId : s.selectedOptionId;
-	if (overrideOptionId === undefined && optionId === null) return;
+	const optionId = s.selectedOptionId;
+	if (optionId === null) return;
 
 	stopAllMedia();
 	quizPlayStore.update((st) => ({ ...st, submitting: true, error: '' }));
