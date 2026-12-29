@@ -157,7 +157,13 @@
 				{#if q.media.length > 0}
 					<div class="mt-3 grid gap-2 {q.media.length === 1 ? 'grid-cols-1' : 'sm:grid-cols-2'}">
 						{#each q.media as m (m.id)}
-							<MediaRenderer media={m} compact hideName />
+							{#if m.kind === 'image' || m.kind === 'gif'}
+								<div class="h-56 sm:h-80">
+									<MediaRenderer media={m} framed hideName />
+								</div>
+							{:else}
+								<MediaRenderer media={m} compact hideName />
+							{/if}
 						{/each}
 					</div>
 				{/if}
