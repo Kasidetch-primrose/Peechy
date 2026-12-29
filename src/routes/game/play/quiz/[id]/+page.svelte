@@ -54,18 +54,38 @@
 	class="flex min-h-[calc(100dvh-4rem)] animate-game-enter flex-col bg-linear-to-br from-primary-100/40 via-white to-primary-100/20"
 >
 	{#if $quizPlayStore.phase === 'loading'}
-		<div class="flex flex-col gap-4 py-6" aria-busy="true">
-			<div class="h-4 w-full animate-pulse rounded-full bg-primary-100"></div>
-			<div class="h-64 animate-pulse rounded-3xl bg-white/70 shadow-sm"></div>
-			<div class="grid gap-3 sm:grid-cols-2">
-				{#each { length: 4 } as _}
-					<div class="h-16 animate-pulse rounded-2xl bg-white/70"></div>
-				{/each}
+		<!-- Skeleton mirroring the play layout: full-width top bar, centred question card -->
+		<div class="flex flex-1 flex-col" aria-busy="true">
+			<div
+				class="relative flex shrink-0 items-center justify-between border-b border-primary-100/60 bg-white/50 px-4 py-3 sm:px-6"
+			>
+				<div class="h-6 w-24 animate-pulse rounded-full bg-primary-200/60"></div>
+				<div class="h-5 w-16 animate-pulse rounded-md bg-primary-200/60"></div>
+				<div class="h-6 w-20 animate-pulse rounded-full bg-primary-200/60"></div>
+				<div class="absolute bottom-0 left-0 h-1 w-full bg-primary-100"></div>
+			</div>
+			<div class="flex w-full flex-1 flex-col items-center justify-center px-4 py-3 sm:px-8">
+				<div
+					class="w-full max-w-6xl rounded-3xl border border-primary-100/80 bg-white/90 p-4 shadow-md sm:p-5 lg:p-6"
+				>
+					<div class="h-7 w-1/2 animate-pulse rounded-md bg-primary-200/60"></div>
+					<div
+						class="mx-auto mt-3 aspect-video w-full max-w-[32rem] animate-pulse rounded-2xl bg-primary-200/60"
+					></div>
+					<div class="mt-5 grid gap-3">
+						{#each { length: 4 } as _}
+							<div class="h-16 animate-pulse rounded-3xl bg-primary-200/60"></div>
+						{/each}
+					</div>
+					<div class="mt-4 flex justify-end">
+						<div class="h-12 w-full animate-pulse rounded-2xl bg-primary-200/60 sm:w-40"></div>
+					</div>
+				</div>
 			</div>
 		</div>
 	{:else if $quizPlayStore.phase === 'error'}
 		<div
-			class="flex flex-col items-center justify-center gap-4 rounded-3xl bg-white/85 p-10 text-center shadow-md"
+			class="m-auto flex w-[calc(100%-2rem)] max-w-[32rem] flex-col items-center justify-center gap-4 rounded-3xl bg-white/85 p-6 text-center shadow-md sm:p-10"
 		>
 			<span class="text-5xl">😕</span>
 			<p class="text-base font-medium text-gray-700">{$quizPlayStore.error || 'เกิดข้อผิดพลาด'}</p>
@@ -287,27 +307,27 @@
 	{:else if $quizPlayStore.phase === 'result' && $quizPlayStore.result}
 		{@const r = $quizPlayStore.result}
 		{@const pct = r.maxScore > 0 ? Math.round((r.score / r.maxScore) * 100) : 0}
-		<div class="flex flex-col gap-5">
+		<div class="mx-auto flex w-full max-w-[76rem] flex-col gap-5 px-4 py-6 sm:px-8">
 			<!-- Summary Hero -->
 			<section
 				class="rounded-3xl border border-primary-100 bg-white/90 p-7 text-center shadow-md backdrop-blur-sm"
 			>
-				<div class="text-5xl">{pct >= 80 ? '🏆' : pct >= 50 ? '🎉' : '💪'}</div>
-				<h1 class="mt-3 text-2xl font-bold text-gray-900">{r.gameName}</h1>
-				<p class="mt-1 text-sm text-gray-500">จบเกมแล้ว! นี่คือคะแนนของคุณ</p>
+				<div class="text-6xl">{pct >= 80 ? '🏆' : pct >= 50 ? '🎉' : '💪'}</div>
+				<h1 class="mt-3 text-3xl font-bold text-gray-900">{r.gameName}</h1>
+				<p class="mt-1 text-lg text-gray-500">จบเกมแล้ว! นี่คือคะแนนของคุณ</p>
 
 				<div class="mt-5 flex flex-wrap items-center justify-center gap-4">
 					<div class="rounded-2xl bg-primary-50 px-6 py-3">
-						<p class="text-xs font-medium text-primary-600">คะแนนรวม</p>
-						<p class="text-primary-700 text-3xl font-bold">
-							{r.score} <span class="text-base font-medium text-primary-400">/ {r.maxScore}</span>
+						<p class="text-base font-medium text-primary-600">คะแนนรวม</p>
+						<p class="text-primary-700 text-4xl font-bold">
+							{r.score} <span class="text-xl font-medium text-primary-400">/ {r.maxScore}</span>
 						</p>
 					</div>
 					<div class="rounded-2xl bg-success/15 px-6 py-3">
-						<p class="text-xs font-medium text-green-700">ตอบถูก</p>
-						<p class="text-3xl font-bold text-green-700">
+						<p class="text-base font-medium text-green-700">ตอบถูก</p>
+						<p class="text-4xl font-bold text-green-700">
 							{r.correctCount}
-							<span class="text-base font-medium text-green-600/70">/ {r.totalQuestions}</span>
+							<span class="text-xl font-medium text-green-600/70">/ {r.totalQuestions}</span>
 						</p>
 					</div>
 				</div>
@@ -316,14 +336,14 @@
 					<button
 						type="button"
 						onclick={restartQuiz}
-						class="rounded-2xl bg-primary-500 px-6 py-2.5 text-sm font-semibold text-white shadow-[0_4px_0_var(--color-primary-600)] transition hover:bg-primary-400 active:translate-y-[2px]"
+						class="rounded-2xl bg-primary-500 px-6 py-2.5 text-base font-semibold text-white shadow-[0_4px_0_var(--color-primary-600)] transition hover:bg-primary-400 active:translate-y-[2px]"
 					>
 						↻ เล่นอีกครั้ง
 					</button>
 					<button
 						type="button"
 						onclick={() => goto(`/game/detail/${r.gameId}`)}
-						class="rounded-2xl border border-gray-200 bg-white px-6 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+						class="rounded-2xl border border-gray-200 bg-white px-6 py-2.5 text-base font-medium text-gray-700 transition hover:bg-gray-50"
 					>
 						กลับหน้าเกม
 					</button>
@@ -332,7 +352,7 @@
 
 			<!-- Per-question Review -->
 			<div class="flex flex-col gap-3">
-				<h2 class="px-1 text-sm font-semibold text-gray-600">เฉลยรายข้อ</h2>
+				<h2 class="px-1 text-lg font-semibold text-gray-600">เฉลยรายข้อ</h2>
 				{#each r.items as item (item.questionId)}
 					<article
 						class="rounded-2xl border bg-white/90 p-4 shadow-sm {item.isCorrect
@@ -340,11 +360,11 @@
 							: 'border-red-200'}"
 					>
 						<div class="flex items-start justify-between gap-2">
-							<h3 class="min-w-0 text-sm font-bold wrap-anywhere text-gray-900">
+							<h3 class="min-w-0 text-lg font-bold wrap-anywhere text-gray-900">
 								ข้อ {item.order}: {item.questionText ?? '(คำถามแบบสื่อ)'}
 							</h3>
 							<span
-								class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold {item.isCorrect
+								class="shrink-0 rounded-full px-3 py-1 text-sm font-bold {item.isCorrect
 									? 'bg-success/20 text-green-700'
 									: 'bg-red-100 text-red-600'}"
 							>
@@ -360,29 +380,29 @@
 							</div>
 						{/if}
 
-						<div class="mt-3 flex flex-col gap-1.5 text-xs">
+						<div class="mt-3 flex flex-col gap-1.5 text-base">
 							{#each item.options as o, oi (o.id)}
 								{@const picked = item.selectedOptionId === o.id}
 								<div
-									class="flex items-center gap-2 rounded-lg px-2.5 py-1.5 {o.isCorrect
+									class="flex items-center gap-2 rounded-lg px-3 py-2 {o.isCorrect
 										? 'bg-success/15 font-semibold text-green-800'
 										: picked
 											? 'bg-red-50 text-red-700'
 											: 'bg-gray-50 text-gray-600'}"
 								>
 									<span class="font-bold">{OPTION_LETTERS[oi]}.</span>
-									<span class="flex-1 truncate">{o.text ?? '(ตัวเลือกแบบสื่อ)'}</span>
+									<span class="min-w-0 flex-1 wrap-anywhere">{o.text ?? '(ตัวเลือกแบบสื่อ)'}</span>
 									{#if o.isCorrect}
-										<span class="text-[11px]">✓ เฉลย</span>
+										<span class="shrink-0 text-sm">✓ เฉลย</span>
 									{:else if picked}
-										<span class="text-[11px]">ที่คุณเลือก</span>
+										<span class="shrink-0 text-sm">ที่คุณเลือก</span>
 									{/if}
 								</div>
 							{/each}
 						</div>
 
 						{#if item.explanation}
-							<p class="mt-2.5 rounded-lg bg-primary-50/70 px-3 py-2 text-xs text-gray-700">
+							<p class="mt-2.5 rounded-lg bg-primary-50/70 px-3 py-2 text-base text-gray-700">
 								💡 {item.explanation}
 							</p>
 						{/if}
